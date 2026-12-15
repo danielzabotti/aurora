@@ -103,10 +103,7 @@ pub fn start_watcher(
             while !shutdown.load(Ordering::Relaxed) {
                 match rx.recv_timeout(Duration::from_millis(300)) {
                     Ok(Ok(event)) => {
-                        if matches!(
-                            event.kind,
-                            EventKind::Modify(_) | EventKind::Create(_)
-                        ) {
+                        if matches!(event.kind, EventKind::Modify(_) | EventKind::Create(_)) {
                             for path in event.paths {
                                 if path.file_name().and_then(|s| s.to_str())
                                     == Some("transcript.jsonl")
@@ -401,11 +398,12 @@ pub fn process_hook_payload(raw: &str) -> (Option<AuroraEvent>, String) {
                 .and_then(|t| t.get("name"))
                 .and_then(|n| n.as_str())
                 .unwrap_or("TOOL");
-            let subagent_count = if matches!(tool_name, "invoke_subagent" | "swarm" | "run_workflow") {
-                1
-            } else {
-                0
-            };
+            let subagent_count =
+                if matches!(tool_name, "invoke_subagent" | "swarm" | "run_workflow") {
+                    1
+                } else {
+                    0
+                };
             let status = if tool_name == "ask_question" {
                 SessionStatus::Running
             } else {

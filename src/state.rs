@@ -1,3 +1,6 @@
+use crate::config::{
+    clamp_height, clamp_width, Placement, UserConfig, DEFAULT_HEIGHT_SCALE, DEFAULT_WIDTH_SCALE,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -71,8 +74,13 @@ pub struct SessionSnapshot {
 pub struct StatusSnapshot {
     pub visual_state: VisualState,
     pub hud_enabled: bool,
+    pub spectrum_enabled: bool,
+    pub placement: Placement,
     pub demo_mode: bool,
     pub idle_level: f32,
+    pub width_pct: u32,
+    pub height_pct: u32,
+    pub config_open: bool,
     pub active_agents: u32,
     pub active_sessions: u32,
     pub total_sessions: usize,
@@ -106,6 +114,8 @@ fn hex_rgb(hex: u32) -> [f32; 3] {
 pub struct AuroraStore {
     pub sessions: HashMap<String, SessionInfo>,
     pub hud_enabled: bool,
+    pub spectrum_enabled: bool,
+    pub placement: Placement,
     pub demo_mode: bool,
     pub demo_started_at: Instant,
     pub idle_dim_after: Duration,
@@ -113,6 +123,9 @@ pub struct AuroraStore {
     pub error_decay_after: Duration,
     pub last_activity_at: Instant,
     pub pulse_energy: f32,
+    pub width_scale: f32,
+    pub height_scale: f32,
+    pub config_open: bool,
     pub quit_requested: bool,
 }
 
@@ -122,6 +135,8 @@ impl AuroraStore {
         Self {
             sessions: HashMap::new(),
             hud_enabled,
+            spectrum_enabled: false,
+            placement: Placement::Bottom,
             demo_mode,
             demo_started_at: now,
             idle_dim_after: Duration::from_secs(idle_dim_secs),
@@ -129,8 +144,52 @@ impl AuroraStore {
             error_decay_after: Duration::from_secs(45),
             last_activity_at: now,
             pulse_energy: 0.0,
+            width_scale: DEFAULT_WIDTH_SCALE,
+            height_scale: DEFAULT_HEIGHT_SCALE,
+            config_open: false,
             quit_requested: false,
         }
+    }
+
+    pub fn from_config(cfg: &UserConfig, demo_mode: bool, config_open: bool) -> Self {
+        let mut s = Self::new(cfg.hud_enabled, demo_mode, cfg.idle_dim_secs);
+        s.spectrum_enabled = cfg.spectrum_enabled;
+        s.placement = cfg.placement;
+        s.width_scale = clamp_width(cfg.width_scale);
+        s.height_scale = clamp_height(cfg.height_scale);
+        s.config_open = config_open;
+        s
+    }
+
+    pub fn set_dimensions(&mut self, width_scale: Option<f32>, height_scale: Option<f32>) {
+        if let Some(w) = width_scale {
+            self.width_scale = clamp_width(w);
+        }
+        if let Some(h) = height_scale {
+            self.height_scale = clamp_height(h);
+        }
+        self.last_activity_at = Instant::now();
+    }
+
+    pub fn reset_dimensions(&mut self) {
+        self.width_scale = DEFAULT_WIDTH_SCALE;
+        self.height_scale = DEFAULT_HEIGHT_SCALE;
+        self.last_activity_at = Instant::now();
+    }
+
+    pub fn to_user_config(&self) -> UserConfig {
+        UserConfig {
+            width_scale: self.width_scale,
+            height_scale: self.height_scale,
+            hud_enabled: self.hud_enabled,
+            spectrum_enabled: self.spectrum_enabled,
+            placement: self.placement,
+            idle_dim_secs: self.idle_dim_after.as_secs(),
+        }
+    }
+
+    pub fn save_config(&self) {
+        let _ = self.to_user_config().save();
     }
 
     pub fn apply_event(&mut self, ev: AuroraEvent) {
@@ -148,7 +207,7 @@ impl AuroraStore {
         }
 
         if should_pulse {
-            self.pulse_trigger(0.65);
+            self.pulse_trigger(0.28);
         }
 
         self.sessions.insert(
@@ -170,11 +229,11 @@ impl AuroraStore {
     }
 
     pub fn pulse_trigger(&mut self, amount: f32) {
-        self.pulse_energy = (self.pulse_energy + amount).min(1.4);
+        self.pulse_energy = (self.pulse_energy + amount).min(0.55);
     }
 
     pub fn step_decay(&mut self, dt: f32, now: Instant) {
-        self.pulse_energy = (self.pulse_energy - dt * 1.6).max(0.0);
+        self.pulse_energy = (self.pulse_energy - dt * 0.75).max(0.0);
 
         for sess in self.sessions.values_mut() {
             let age = now.saturating_duration_since(sess.last_event_at);
@@ -194,9 +253,11 @@ impl AuroraStore {
 
     pub fn resolve_visual(&self, now: Instant) -> TargetVisualParams {
         if self.demo_mode {
-            let elapsed = now.saturating_duration_since(self.demo_started_at).as_secs_f32();
-            // 5 phases of 4.0s each: Idle (full), Active, Synthesis, Intervention, Idle (dimmed 2px)
-            let phase = ((elapsed / 4.0) as usize) % 5;
+            let elapsed = now
+                .saturating_duration_since(self.demo_started_at)
+                .as_secs_f32();
+            // 5 phases of 5.5s each: Idle (full), Active, Synthesis, Intervention, Idle (dimmed 2px)
+            let phase = ((elapsed / 5.5) as usize) % 5;
             return match phase {
                 0 => self.params_for(VisualState::Idle, 1.0),
                 1 => self.params_for(VisualState::Active, 1.0),
@@ -207,7 +268,7 @@ impl AuroraStore {
         }
 
         let (state, _, _) = self.aggregate_state();
-        let idle_level = if state == VisualState::Idle {
+        let idle_level = if state == VisualState::Idle && !self.config_open {
             let inactive_for = now.saturating_duration_since(self.last_activity_at);
             if inactive_for >= self.idle_dim_after {
                 0.12
@@ -253,14 +314,22 @@ impl AuroraStore {
         }
 
         if has_intervention {
-            return (VisualState::Intervention, total_active_agents.max(1), intervention_detail);
+            return (
+                VisualState::Intervention,
+                total_active_agents.max(1),
+                intervention_detail,
+            );
         }
 
         if total_active_agents >= 2 {
             let detail = if active_labels.is_empty() {
                 format!("{total_active_agents} AGENTS")
             } else {
-                active_labels.into_iter().take(2).collect::<Vec<_>>().join(" + ")
+                active_labels
+                    .into_iter()
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" + ")
             };
             return (VisualState::Synthesis, total_active_agents, detail);
         }
@@ -294,7 +363,7 @@ impl AuroraStore {
                     color_b: hex_rgb(0x059669),
                     color_crest: hex_rgb(0xA7F3D0),
                     wave_height,
-                    wave_speed: 0.45,
+                    wave_speed: 0.32,
                     pillar_strength: 0.0,
                     horizontal_spread: spread,
                     attention_pulse: 0.0,
@@ -308,7 +377,7 @@ impl AuroraStore {
                 color_b: hex_rgb(0x00BBF9),
                 color_crest: hex_rgb(0x60A5FA),
                 wave_height: 0.54,
-                wave_speed: 1.15,
+                wave_speed: 0.68,
                 pillar_strength: 0.16,
                 horizontal_spread: 0.34,
                 attention_pulse: 0.0,
@@ -321,7 +390,7 @@ impl AuroraStore {
                 color_b: hex_rgb(0xEC4899),
                 color_crest: hex_rgb(0xC084FC),
                 wave_height: 0.72,
-                wave_speed: 1.45,
+                wave_speed: 0.88,
                 pillar_strength: 1.0,
                 horizontal_spread: 0.36,
                 attention_pulse: 0.0,
@@ -334,7 +403,7 @@ impl AuroraStore {
                 color_b: hex_rgb(0xFACC15),
                 color_crest: hex_rgb(0xFEF08A),
                 wave_height: 0.56,
-                wave_speed: 0.95,
+                wave_speed: 0.58,
                 pillar_strength: 0.08,
                 horizontal_spread: 0.33,
                 attention_pulse: 1.0,
@@ -371,8 +440,13 @@ impl AuroraStore {
         StatusSnapshot {
             visual_state: params.state,
             hud_enabled: self.hud_enabled,
+            spectrum_enabled: self.spectrum_enabled,
+            placement: self.placement,
             demo_mode: self.demo_mode,
             idle_level: params.idle_level,
+            width_pct: (self.width_scale * 100.0).round() as u32,
+            height_pct: (self.height_scale * 100.0).round() as u32,
+            config_open: self.config_open,
             active_agents: if self.demo_mode {
                 match params.state {
                     VisualState::Synthesis => 4,
@@ -452,5 +526,28 @@ mod tests {
         assert_eq!(dimmed_idle.state, VisualState::Idle);
         assert!((dimmed_idle.idle_level - 0.12).abs() < 0.001);
         assert!(dimmed_idle.wave_height < 0.10);
+    }
+
+    #[test]
+    fn config_open_prevents_idle_dim_and_clamps_dimensions() {
+        let mut store = AuroraStore::new(false, false, 20);
+        let t0 = Instant::now();
+        store.set_dimensions(Some(2.0), Some(0.05));
+        assert!((store.width_scale - 1.0).abs() < 1e-6);
+        assert!((store.height_scale - 0.20).abs() < 1e-6);
+
+        store.config_open = true;
+        let vis = store.resolve_visual(t0 + Duration::from_secs(60));
+        assert!((vis.idle_level - 1.0).abs() < 1e-6);
+
+        let snap = store.snapshot(t0);
+        assert_eq!(snap.width_pct, 100);
+        assert_eq!(snap.height_pct, 20);
+        assert!(snap.config_open);
+
+        store.reset_dimensions();
+        let snap2 = store.snapshot(t0);
+        assert_eq!(snap2.width_pct, 70);
+        assert_eq!(snap2.height_pct, 100);
     }
 }

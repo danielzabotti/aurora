@@ -1,3 +1,4 @@
+use crate::config::Placement;
 use crate::state::{AuroraEvent, AuroraStore};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
@@ -14,7 +15,19 @@ pub struct ControlCommand {
     #[serde(default)]
     pub hud: Option<String>,
     #[serde(default)]
+    pub spectrum: Option<String>,
+    #[serde(default)]
+    pub placement: Option<String>,
+    #[serde(default)]
     pub demo: Option<String>,
+    #[serde(default)]
+    pub config: Option<String>,
+    #[serde(default)]
+    pub width_pct: Option<f32>,
+    #[serde(default)]
+    pub height_pct: Option<f32>,
+    #[serde(default)]
+    pub reset_size: Option<bool>,
     #[serde(default)]
     pub quit: Option<bool>,
 }
@@ -63,9 +76,7 @@ pub fn http_post_control(cmd: &ControlCommand) -> std::io::Result<String> {
 }
 
 fn extract_http_body(raw: &str) -> &str {
-    raw.split_once("\r\n\r\n")
-        .map(|(_, b)| b)
-        .unwrap_or(raw)
+    raw.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or(raw)
 }
 
 pub fn start_ipc_servers(
@@ -181,14 +192,48 @@ fn handle_http_conn(
         },
         ("POST", "/v1/control") => match serde_json::from_str::<ControlCommand>(body) {
             Ok(cmd) => {
-                let (hud, demo, quit) = {
+                let (hud, spectrum, placement, demo, config_open, width_pct, height_pct, quit) = {
                     let mut guard = store.lock().unwrap();
+                    let mut should_save = false;
                     if let Some(h) = cmd.hud.as_deref() {
                         match h {
-                            "on" => guard.hud_enabled = true,
-                            "off" => guard.hud_enabled = false,
-                            "toggle" => guard.hud_enabled = !guard.hud_enabled,
+                            "on" => {
+                                guard.hud_enabled = true;
+                                should_save = true;
+                            }
+                            "off" => {
+                                guard.hud_enabled = false;
+                                should_save = true;
+                            }
+                            "toggle" => {
+                                guard.hud_enabled = !guard.hud_enabled;
+                                should_save = true;
+                            }
                             _ => {}
+                        }
+                    }
+                    if let Some(s) = cmd.spectrum.as_deref() {
+                        match s {
+                            "on" => {
+                                guard.spectrum_enabled = true;
+                                should_save = true;
+                            }
+                            "off" => {
+                                guard.spectrum_enabled = false;
+                                should_save = true;
+                            }
+                            "toggle" => {
+                                guard.spectrum_enabled = !guard.spectrum_enabled;
+                                should_save = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(p_str) = cmd.placement.as_deref() {
+                        if let Some(p) = Placement::parse(p_str) {
+                            guard.placement = p;
+                            guard.last_activity_at = Instant::now();
+                            should_save = true;
                         }
                     }
                     if let Some(d) = cmd.demo.as_deref() {
@@ -205,16 +250,57 @@ fn handle_http_conn(
                             _ => {}
                         }
                     }
+                    if let Some(c) = cmd.config.as_deref() {
+                        match c {
+                            "on" => {
+                                guard.config_open = true;
+                                guard.last_activity_at = Instant::now();
+                            }
+                            "off" => guard.config_open = false,
+                            "toggle" => {
+                                guard.config_open = !guard.config_open;
+                                guard.last_activity_at = Instant::now();
+                            }
+                            _ => {}
+                        }
+                    }
+                    if cmd.reset_size == Some(true) {
+                        guard.reset_dimensions();
+                        should_save = true;
+                    } else if cmd.width_pct.is_some() || cmd.height_pct.is_some() {
+                        guard.set_dimensions(
+                            cmd.width_pct.map(|p| p / 100.0),
+                            cmd.height_pct.map(|p| p / 100.0),
+                        );
+                        should_save = true;
+                    }
+                    if should_save {
+                        guard.save_config();
+                    }
                     if cmd.quit == Some(true) {
                         guard.quit_requested = true;
                     }
-                    (guard.hud_enabled, guard.demo_mode, guard.quit_requested)
+                    (
+                        guard.hud_enabled,
+                        guard.spectrum_enabled,
+                        guard.placement.as_str().to_string(),
+                        guard.demo_mode,
+                        guard.config_open,
+                        (guard.width_scale * 100.0).round() as u32,
+                        (guard.height_scale * 100.0).round() as u32,
+                        guard.quit_requested,
+                    )
                 };
                 wakeup();
                 let resp = serde_json::json!({
                     "ok": true,
                     "hud_enabled": hud,
+                    "spectrum_enabled": spectrum,
+                    "placement": placement,
                     "demo_mode": demo,
+                    "config_open": config_open,
+                    "width_pct": width_pct,
+                    "height_pct": height_pct,
                     "quit_requested": quit
                 })
                 .to_string();

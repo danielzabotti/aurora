@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Aurora logo">
+  <defs>
+    <linearGradient id="aurora-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B132B"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="ribbon-emerald" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00F5A0"/>
+      <stop offset="55%" stop-color="#00F5D4"/>
+      <stop offset="100%" stop-color="#00BBF9"/>
+    </linearGradient>
+    <linearGradient id="ribbon-indigo" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="55%" stop-color="#A855F7"/>
+      <stop offset="100%" stop-color="#EC4899"/>
+    </linearGradient>
+  </defs>
+  <rect x="13" y="13" width="102" height="102" rx="24" fill="url(#aurora-bg)"/>
+  <path d="M25 88 C39 58, 53 74, 66 47 C76 28, 90 42, 103 28 L103 88 Z" fill="url(#ribbon-indigo)" opacity="0.72"/>
+  <path d="M25 94 C38 68, 51 82, 65 55 C77 33, 88 53, 103 39 L103 94 Z" fill="url(#ribbon-emerald)" opacity="0.88"/>
+  <rect x="25" y="92" width="78" height="5" rx="2.5" fill="#00F5A0"/>
+</svg>

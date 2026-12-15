@@ -11,6 +11,10 @@ pub fn start_watchers(
     wakeup: Arc<dyn Fn() + Send + Sync>,
     shutdown: Arc<AtomicBool>,
 ) {
-    antigravity::start_watcher(Arc::clone(&store), Arc::clone(&wakeup), Arc::clone(&shutdown));
+    antigravity::start_watcher(
+        Arc::clone(&store),
+        Arc::clone(&wakeup),
+        Arc::clone(&shutdown),
+    );
     claude::start_watcher(store, wakeup, shutdown);
 }

@@ -3,6 +3,20 @@ name = "aurora"
 version = "0.1.0"
 edition = "2021"
 description = "Cross-platform northern-lights bottom overlay showing live status of AI agent harnesses"
+authors = ["Daniel Zabotti <daniel@zablabs.tech>"]
+license = "MIT"
+repository = "https://github.com/danielzabotti/aurora"
+readme = "README.md"
+keywords = ["ai", "agents", "overlay", "wgpu", "status"]
+categories = ["command-line-utilities", "gui", "visualization"]
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
 
 [dependencies]
 winit = "0.30"
@@ -14,6 +28,7 @@ serde_json = "1.0"
 notify = "7.0"
 dirs = "5.0"
 raw-window-handle = "0.6"
+ab_glyph = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"

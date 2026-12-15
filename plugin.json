@@ -1,0 +1,18 @@
+{
+  "name": "aurora",
+  "displayName": "Aurora",
+  "version": "0.1.0",
+  "description": "Cross-platform northern-lights screen overlay displaying live AI agent status across Antigravity, Claude Code, Gemini CLI, and custom workflows.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Daniel Zabotti",
+    "url": "https://github.com/danielzabotti"
+  },
+  "homepage": "https://github.com/danielzabotti/aurora",
+  "repository": "https://github.com/danielzabotti/aurora",
+  "suggestedPrompts": [
+    "Install Aurora from GitHub, wire my agent hooks, and enable auto-start on login",
+    "Check whether Aurora is running and move the overlay to the top edge",
+    "Emit a synthesis status pulse to Aurora while my multi-agent workflow runs"
+  ]
+}
