@@ -4,7 +4,7 @@
 
 # Aurora
 
-Cross-platform, ultra-lightweight northern-lights status overlay glued to any edge of your screen, showing real-time agent harness status across **Antigravity**, **Antigravity IDE**, **Antigravity CLI**, **Claude Code**, **Gemini CLI**, and custom agents.
+Cross-platform, ultra-lightweight northern-lights status overlay glued to any edge of your screen, showing real-time agent harness status across **Antigravity**, **Antigravity IDE**, **Antigravity CLI**, **Claude Code**, **Gemini CLI**, and custom agents — click-through by default, with **automatic hide-on-hover** so docks, menus, and tabs underneath are never blocked.
 
 Built in **Pure Rust + `wgpu` (WGSL shaders) + `winit`** — compiling into a single stripped native binary (~4–6 MB) with zero WebView overhead.
 
