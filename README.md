@@ -1,8 +1,56 @@
+<p align="center">
+  <img src="./assets/mascot.png" alt="Aurora northern-lights mascot" width="180" />
+</p>
+
 # Aurora
 
 Cross-platform, ultra-lightweight northern-lights status overlay glued to any edge of your screen, showing real-time agent harness status across **Antigravity**, **Antigravity IDE**, **Antigravity CLI**, **Claude Code**, **Gemini CLI**, and custom agents.
 
 Built in **Pure Rust + `wgpu` (WGSL shaders) + `winit`** — compiling into a single stripped native binary (~4–6 MB) with zero WebView overhead.
+
+## Install with Your AI Agent
+
+You can ask **Claude Code**, **Antigravity**, **Gemini CLI**, or **Cursor** to install and wire Aurora directly from GitHub:
+
+> *"Install Aurora from `https://github.com/danielzabotti/aurora` following `AGENTS.md`, connect my agent hooks, and enable auto-start."*
+
+Or install Aurora's reusable agent skill / Antigravity plugin:
+
+```bash
+# Install the cross-agent SKILL.md (Claude Code, Gemini CLI, Codex, Cursor, Antigravity)
+npx skills add danielzabotti/aurora
+
+# Or install as an Antigravity plugin (includes SKILL.md + plugin.json)
+git clone https://github.com/danielzabotti/aurora.git ~/.gemini/config/plugins/aurora
+```
+
+See [AGENTS.md](./AGENTS.md) (and [CLAUDE.md](./CLAUDE.md)) for the full autonomous agent runbook.
+
+## Screenshots
+
+### Telemetry HUD & Status Spectrum Legend
+
+![Aurora Multi-Agent Synthesis overlay with Frame-1 telemetry HUD bar and Status Spectrum legend card](./assets/screenshots/hero-hud-spectrum.png)
+
+### Interactive Size Sliders & 4-Edge Placement
+
+![Aurora Dimensions card with 4-edge placement pills and horizontal width and vertical height sliders over Processing Active aurora](./assets/screenshots/dimensions-slider.png)
+
+### Status States & 20s Dimmed Idle Shimmer
+
+| Healthy / Idle | Processing / Active |
+| --- | --- |
+| ![Aurora Healthy Idle emerald state with bottom telemetry HUD](./assets/screenshots/state-idle.png) | ![Aurora Processing Active cyan-cobalt state with bottom telemetry HUD](./assets/screenshots/state-active.png) |
+| **Emerald (`#00F5A0` → `#059669`)** — Session connected & ready | **Mint-Cyan → Cobalt (`#00F5D4` → `#00BBF9`)** — Single agent active |
+
+| Multi-Agent Synthesis | Intervention Required |
+| --- | --- |
+| ![Aurora Multi-Agent Synthesis indigo-violet-magenta state with vertical light pillars](./assets/screenshots/state-synthesis.png) | ![Aurora Intervention Required coral-orange to amber-gold attention pulse state](./assets/screenshots/state-intervention.png) |
+| **Indigo → Violet → Magenta (`#4F46E5` → `#EC4899`)** — 2+ agents + light pillars | **Coral-Orange → Amber-Gold (`#F97316` → `#FACC15`)** — Awaiting user input |
+
+![Aurora Healthy Idle 20-second dimmed 2px edge-bezel emerald shimmer](./assets/screenshots/state-idle-dimmed.png)
+
+*After 20s of inactivity in **Healthy / Idle**, Aurora gently dims down to a non-intrusive 2px edge-bezel emerald shimmer.*
 
 ## Status Spectrum
 
@@ -59,24 +107,6 @@ cargo binstall aurora --git https://github.com/danielzabotti/aurora
 # Or compile from source (requires Rust toolchain + X11/Wayland headers on Linux)
 cargo install --git https://github.com/danielzabotti/aurora.git --locked
 ```
-
-## Install with Your AI Agent
-
-You can ask **Claude Code**, **Antigravity**, **Gemini CLI**, or **Cursor** to install and wire Aurora directly from GitHub:
-
-> *"Install Aurora from `https://github.com/danielzabotti/aurora` following `AGENTS.md`, connect my agent hooks, and enable auto-start."*
-
-Or install Aurora's reusable agent skill / Antigravity plugin:
-
-```bash
-# Install the cross-agent SKILL.md (Claude Code, Gemini CLI, Codex, Cursor, Antigravity)
-npx skills add danielzabotti/aurora
-
-# Or install as an Antigravity plugin (includes SKILL.md + plugin.json)
-git clone https://github.com/danielzabotti/aurora.git ~/.gemini/config/plugins/aurora
-```
-
-See [AGENTS.md](./AGENTS.md) (and [CLAUDE.md](./CLAUDE.md)) for the full autonomous agent runbook.
 
 ## Quick Start & CLI Commands
 
