@@ -33,14 +33,27 @@ struct AuroraUniforms {
     screen_logical_h: f32,
     hover_visibility: f32,
     _pad0: f32,
+    uv_rect: [f32; 4],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ViewportGeometry {
+    pub mon_w_px: f32,
+    pub mon_h_px: f32,
+    pub win_off_x_px: f32,
+    pub win_off_y_px: f32,
+    pub uv_rect: [f32; 4],
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct TextUniforms {
-    screen_size: [f32; 2],
+    win_size: [f32; 2],
+    win_offset: [f32; 2],
     premultiplied: f32,
-    _pad: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
 }
 
 #[repr(C)]
@@ -288,6 +301,7 @@ impl AuroraRenderer {
                 screen_logical_h: config.height.max(320) as f32,
                 hover_visibility: 1.0,
                 _pad0: 0.0,
+                uv_rect: [0.0, 0.0, 1.0, 1.0],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -396,9 +410,12 @@ impl AuroraRenderer {
         let text_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("text-uniforms"),
             contents: bytemuck::bytes_of(&TextUniforms {
-                screen_size: [config.width as f32, config.height as f32],
+                win_size: [config.width as f32, config.height as f32],
+                win_offset: [0.0, 0.0],
                 premultiplied: if premultiplied { 1.0 } else { 0.0 },
-                _pad: 0.0,
+                _pad0: 0.0,
+                _pad1: 0.0,
+                _pad2: 0.0,
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -622,6 +639,7 @@ impl AuroraRenderer {
         width_scale: f32,
         height_scale: f32,
         scale_factor: f64,
+        vp: ViewportGeometry,
     ) -> Result<(), wgpu::SurfaceError> {
         let inv_scale = 1.0 / scale_factor.max(0.5);
         let uniforms = AuroraUniforms {
@@ -639,14 +657,15 @@ impl AuroraRenderer {
             hud_opacity: vis.hud_opacity,
             hud_height_px: LOGICAL_HUD_HEIGHT as f32,
             premultiplied: if self.premultiplied { 1.0 } else { 0.0 },
-            aspect: (self.config.width as f32) / (self.config.height as f32).max(1.0),
+            aspect: vp.mon_w_px / vp.mon_h_px.max(1.0),
             width_scale: vis.width_scale,
             height_scale: vis.height_scale,
             placement: snap.placement.shader_code(),
-            screen_logical_w: (self.config.width as f64 * inv_scale) as f32,
-            screen_logical_h: (self.config.height as f64 * inv_scale) as f32,
+            screen_logical_w: (vp.mon_w_px as f64 * inv_scale) as f32,
+            screen_logical_h: (vp.mon_h_px as f64 * inv_scale) as f32,
             hover_visibility: vis.hover_visibility,
             _pad0: 0.0,
+            uv_rect: vp.uv_rect,
         };
         self.queue
             .write_buffer(&self.aurora_uniform_buf, 0, bytemuck::bytes_of(&uniforms));
@@ -658,9 +677,12 @@ impl AuroraRenderer {
         let eff_spec = vis.spectrum_opacity * vis.hover_visibility;
         if eff_hud > 0.02 || vis.config_opacity > 0.01 || eff_spec > 0.01 {
             let text_u = TextUniforms {
-                screen_size: [self.config.width as f32, self.config.height as f32],
+                win_size: [self.config.width as f32, self.config.height as f32],
+                win_offset: [vp.win_off_x_px, vp.win_off_y_px],
                 premultiplied: if self.premultiplied { 1.0 } else { 0.0 },
-                _pad: 0.0,
+                _pad0: 0.0,
+                _pad1: 0.0,
+                _pad2: 0.0,
             };
             self.queue
                 .write_buffer(&self.text_uniform_buf, 0, bytemuck::bytes_of(&text_u));
@@ -670,8 +692,8 @@ impl AuroraRenderer {
             if eff_hud > 0.02 {
                 let hud_glyphs = build_hud_primitives(
                     &self.font_atlas,
-                    self.config.width as f32,
-                    self.config.height as f32,
+                    vp.mon_w_px,
+                    vp.mon_h_px,
                     scale_factor as f32,
                     vis,
                     snap,
@@ -683,8 +705,8 @@ impl AuroraRenderer {
             if eff_spec > 0.01 {
                 let (spec_quads, spec_glyphs) = ui::build_spectrum_card_primitives(
                     &self.font_atlas,
-                    self.config.width as f32,
-                    self.config.height as f32,
+                    vp.mon_w_px,
+                    vp.mon_h_px,
                     scale_factor as f32,
                     vis,
                     snap.visual_state,
@@ -696,11 +718,8 @@ impl AuroraRenderer {
             }
 
             if vis.config_opacity > 0.01 {
-                let layout = ConfigCardLayout::compute(
-                    self.config.width as f32,
-                    self.config.height as f32,
-                    scale_factor as f32,
-                );
+                let layout =
+                    ConfigCardLayout::compute(vp.mon_w_px, vp.mon_h_px, scale_factor as f32);
                 let (quads, card_glyphs) = ui::build_config_card_primitives(
                     &self.font_atlas,
                     &layout,

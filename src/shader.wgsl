@@ -21,6 +21,7 @@ struct Uniforms {
     screen_logical_h: f32,
     hover_visibility: f32,
     _pad0: f32,
+    uv_rect: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -91,9 +92,14 @@ fn fs_aurora(in: AuroraVsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
 
+    let suv = vec2<f32>(
+        mix(u.uv_rect.x, u.uv_rect.z, in.uv.x),
+        mix(u.uv_rect.y, u.uv_rect.w, in.uv.y)
+    );
+
     let screen_w = max(320.0, u.screen_logical_w);
     let screen_h = max(320.0, u.screen_logical_h);
-    let bottom_px = in.uv.y * screen_h;
+    let bottom_px = suv.y * screen_h;
     let hud_vis_px = u.hud_height_px * u.hud_opacity;
 
     let half_w = max(0.06, u.width_scale * 0.5);
@@ -102,15 +108,15 @@ fn fs_aurora(in: AuroraVsOut) -> @location(0) vec4<f32> {
     // Optional Frame-1 HUD glass telemetry strip always anchored at the bottom bezel,
     // sliding smoothly upward from bottom_px = 0 as hud_opacity increases
     if u.hud_opacity > 0.005 && bottom_px <= hud_vis_px {
-        let hud_nx = abs(in.uv.x - 0.5) / half_w;
+        let hud_nx = abs(suv.x - 0.5) / half_w;
         let hud_bell = clamp(1.0 - hud_nx * hud_nx, 0.0, 1.0);
-        let hud_taper = smoothstep(0.0, 0.08, in.uv.x) * smoothstep(1.0, 0.92, in.uv.x);
+        let hud_taper = smoothstep(0.0, 0.08, suv.x) * smoothstep(1.0, 0.92, suv.x);
         let hud_horiz_env = pow(hud_bell, 1.75) * hud_taper;
 
         let glass = vec3<f32>(0.036, 0.048, 0.075);
         let border_dist_px = abs(bottom_px - hud_vis_px);
         let border_glow = smoothstep(2.0, 0.0, border_dist_px) * hud_horiz_env;
-        let grad_t = clamp((in.uv.x - 0.12) / 0.76, 0.0, 1.0);
+        let grad_t = clamp((suv.x - 0.12) / 0.76, 0.0, 1.0);
         let accent = mix(u.color_a, u.color_b, grad_t);
         let col = mix(glass, mix(accent, u.color_crest, 0.45), border_glow * 0.65);
         let a = (0.88 + 0.10 * border_glow) * clamp(u.hud_opacity * 1.15, 0.0, 1.0) * u.hover_visibility;
@@ -120,20 +126,20 @@ fn fs_aurora(in: AuroraVsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(col, a);
     }
 
-    var along = in.uv.x;
+    var along = suv.x;
     var away_px = bottom_px - hud_vis_px;
     if u.placement > 0.5 && u.placement < 1.5 {
-        // Top edge: bezel is at in.uv.y = 1.0, grows downward
-        along = in.uv.x;
-        away_px = (1.0 - in.uv.y) * screen_h;
+        // Top edge: bezel is at suv.y = 1.0, grows downward
+        along = suv.x;
+        away_px = (1.0 - suv.y) * screen_h;
     } else if u.placement > 1.5 && u.placement < 2.5 {
-        // Left edge: bezel is at in.uv.x = 0.0, grows rightward
-        along = 1.0 - in.uv.y;
-        away_px = in.uv.x * screen_w;
+        // Left edge: bezel is at suv.x = 0.0, grows rightward
+        along = 1.0 - suv.y;
+        away_px = suv.x * screen_w;
     } else if u.placement > 2.5 {
-        // Right edge: bezel is at in.uv.x = 1.0, grows leftward
-        along = 1.0 - in.uv.y;
-        away_px = (1.0 - in.uv.x) * screen_w;
+        // Right edge: bezel is at suv.x = 1.0, grows leftward
+        along = 1.0 - suv.y;
+        away_px = (1.0 - suv.x) * screen_w;
     }
 
     let eff_h_scale = max(0.20, u.height_scale);
@@ -231,9 +237,12 @@ fn fs_aurora(in: AuroraVsOut) -> @location(0) vec4<f32> {
 // -----------------------------------------------------------------------------
 
 struct TextUniforms {
-    screen_size: vec2<f32>,
+    win_size: vec2<f32>,
+    win_offset: vec2<f32>,
     premultiplied: f32,
-    _pad: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
 };
 
 @group(0) @binding(0)
@@ -266,9 +275,9 @@ fn vs_text(@builtin(vertex_index) vid: u32, inst: GlyphInstance) -> TextVsOut {
         vec2<f32>(0.0, 1.0)
     );
     let c = corners[vid];
-    let px = mix(inst.rect_px.xy, inst.rect_px.zw, c);
-    let ndc_x = (px.x / text_u.screen_size.x) * 2.0 - 1.0;
-    let ndc_y = 1.0 - (px.y / text_u.screen_size.y) * 2.0;
+    let px = mix(inst.rect_px.xy, inst.rect_px.zw, c) - text_u.win_offset;
+    let ndc_x = (px.x / text_u.win_size.x) * 2.0 - 1.0;
+    let ndc_y = 1.0 - (px.y / text_u.win_size.y) * 2.0;
 
     var out: TextVsOut;
     out.pos = vec4<f32>(ndc_x, ndc_y, 0.0, 1.0);
@@ -324,8 +333,9 @@ fn vs_ui(@builtin(vertex_index) vid: u32, inst: UiQuadInstance) -> UiVsOut {
     // Expand quad by 1.5px around edges for crisp SDF anti-aliasing
     let rect = inst.rect_px + vec4<f32>(-1.5, -1.5, 1.5, 1.5);
     let px = mix(rect.xy, rect.zw, c);
-    let ndc_x = (px.x / text_u.screen_size.x) * 2.0 - 1.0;
-    let ndc_y = 1.0 - (px.y / text_u.screen_size.y) * 2.0;
+    let win_px = px - text_u.win_offset;
+    let ndc_x = (win_px.x / text_u.win_size.x) * 2.0 - 1.0;
+    let ndc_y = 1.0 - (win_px.y / text_u.win_size.y) * 2.0;
 
     let center = (inst.rect_px.xy + inst.rect_px.zw) * 0.5;
     let half_size = (inst.rect_px.zw - inst.rect_px.xy) * 0.5;
