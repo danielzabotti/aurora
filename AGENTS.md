@@ -92,4 +92,5 @@ On Linux, `winit` / `wgpu` requires X11/Wayland development headers (`pkg-config
 ### Releasing a New Version
 1. Bump `version` in `Cargo.toml` and `plugin.json` (and update `Cargo.lock` via `cargo check`).
 2. Commit on `main`, tag `git tag -a vX.Y.Z -m "Aurora vX.Y.Z"`, and push both `main` and the tag.
-3. `.github/workflows/release.yml` builds 5 platform targets (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`), signs macOS binaries, generates `.sha256` + `SHA256SUMS.txt`, and publishes the GitHub Release.
+3. **Local parallel release (recommended when GitHub macOS runners are backed up):** Run `./scripts/release-local.sh vX.Y.Z` on macOS (with Docker Desktop running and `gh` authenticated) to compile all 5 targets in parallel, package everything into `dist/`, generate `.sha256` + `SHA256SUMS.txt`, and upload directly via `gh release`.
+4. **GitHub Actions release:** `.github/workflows/release.yml` builds all 5 platform targets (`aarch64-apple-darwin` + `x86_64-apple-darwin` in one macOS job, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`), signs macOS binaries, generates `.sha256` + `SHA256SUMS.txt`, and publishes the GitHub Release.

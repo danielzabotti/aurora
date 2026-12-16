@@ -218,6 +218,10 @@ aurora uninstall <antigravity|claude|gemini|all>
   sudo apt-get install -y pkg-config libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libwayland-dev
   cargo build --release
   ```
+- **All 5 release targets in parallel locally (macOS + Docker + `gh`):**
+  ```bash
+  ./scripts/release-local.sh
+  ```
 
 ## License
 

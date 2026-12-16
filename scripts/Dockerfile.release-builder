@@ -1,0 +1,53 @@
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    pkg-config \
+    curl \
+    ca-certificates \
+    xz-utils \
+    zip \
+    libx11-dev \
+    libxcursor-dev \
+    libxrandr-dev \
+    libxi-dev \
+    libxkbcommon-dev \
+    libwayland-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --default-toolchain stable --profile minimal
+
+ARG WITH_XWIN=0
+ARG TARGETARCH
+
+RUN if [ "$WITH_XWIN" = "1" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends \
+        clang \
+        lld \
+        llvm \
+      && rm -rf /var/lib/apt/lists/* \
+      && if ! command -v clang-cl >/dev/null 2>&1 && command -v clang >/dev/null 2>&1; then \
+           ln -sf "$(command -v clang)" /usr/local/bin/clang-cl; \
+         fi \
+      && if ! command -v lld-link >/dev/null 2>&1 && command -v lld >/dev/null 2>&1; then \
+           ln -sf "$(command -v lld)" /usr/local/bin/lld-link; \
+         fi \
+      && if ! command -v llvm-lib >/dev/null 2>&1 && command -v llvm-ar >/dev/null 2>&1; then \
+           ln -sf "$(command -v llvm-ar)" /usr/local/bin/llvm-lib; \
+         fi \
+      && rustup target add x86_64-pc-windows-msvc \
+      && case "$TARGETARCH" in \
+           arm64) MUSL_ARCH="aarch64" ;; \
+           amd64) MUSL_ARCH="x86_64" ;; \
+           *) echo "Unsupported TARGETARCH=$TARGETARCH" >&2; exit 1 ;; \
+         esac \
+      && curl -fsSL "https://github.com/rust-cross/cargo-xwin/releases/download/v0.25.0/cargo-xwin-v0.25.0.${MUSL_ARCH}-unknown-linux-musl.tar.gz" \
+         | tar -xz -C /usr/local/cargo/bin cargo-xwin \
+      && chmod +x /usr/local/cargo/bin/cargo-xwin; \
+    fi
