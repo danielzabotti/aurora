@@ -3,9 +3,11 @@ mod font;
 mod harnesses;
 mod ipc;
 mod overlay;
+mod platform;
 mod renderer;
 mod service;
 mod state;
+mod tray;
 mod ui;
 
 use crate::config::{

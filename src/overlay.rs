@@ -1,6 +1,8 @@
-use crate::config::Placement;
+﻿use crate::config::Placement;
+use crate::platform;
 use crate::renderer::{AuroraRenderer, InterpolatedVisual, ViewportGeometry};
 use crate::state::AuroraStore;
+use crate::tray::{self, TrayHandle};
 use crate::ui::{self, ConfigCardLayout, UiAction, UiInteractionState};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -39,9 +41,6 @@ pub fn run_overlay(
         *guard = Some(proxy.clone());
     }
 
-    #[cfg(target_os = "macos")]
-    let _tray = setup_macos_tray(proxy.clone());
-
     let initial_placement = store
         .lock()
         .map(|g| g.placement)
@@ -50,6 +49,8 @@ pub fn run_overlay(
         store,
         monitor_idx,
         shutdown,
+        proxy,
+        tray: None,
         window: None,
         renderer: None,
         vis: None,
@@ -59,6 +60,7 @@ pub fn run_overlay(
         is_hovered: false,
         last_frame: Instant::now(),
         next_frame_at: Instant::now(),
+        last_topmost_check: Instant::now(),
         scale_factor: 1.0,
         mon_pos_px: PhysicalPosition::new(0, 0),
         mon_size_px: PhysicalSize::new(1440, 900),
@@ -76,6 +78,8 @@ struct OverlayApp {
     store: Arc<Mutex<AuroraStore>>,
     monitor_idx: Option<usize>,
     shutdown: Arc<AtomicBool>,
+    proxy: EventLoopProxy<UserWakeup>,
+    tray: Option<TrayHandle>,
     window: Option<Arc<Window>>,
     renderer: Option<AuroraRenderer>,
     vis: Option<InterpolatedVisual>,
@@ -85,6 +89,7 @@ struct OverlayApp {
     is_hovered: bool,
     last_frame: Instant,
     next_frame_at: Instant,
+    last_topmost_check: Instant,
     scale_factor: f64,
     mon_pos_px: PhysicalPosition<i32>,
     mon_size_px: PhysicalSize<u32>,
@@ -259,8 +264,10 @@ impl ApplicationHandler<UserWakeup> for OverlayApp {
             return;
         }
 
-        #[cfg(target_os = "macos")]
-        platform::macos_set_accessory_app();
+        platform::init_app_policy();
+        if self.tray.is_none() {
+            self.tray = tray::setup_tray(self.proxy.clone());
+        }
 
         let (
             placement,
@@ -314,14 +321,16 @@ impl ApplicationHandler<UserWakeup> for OverlayApp {
         let win_pos = PhysicalPosition::new(pos.x + off_x, pos.y + off_y);
         let win_size = PhysicalSize::new(win_w, win_h);
 
-        let attrs = WindowAttributes::default()
-            .with_title("Aurora")
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_resizable(false)
-            .with_window_level(WindowLevel::AlwaysOnTop)
-            .with_inner_size(win_size)
-            .with_position(win_pos);
+        let attrs = platform::configure_window_attributes(
+            WindowAttributes::default()
+                .with_title("Aurora")
+                .with_decorations(false)
+                .with_transparent(true)
+                .with_resizable(false)
+                .with_window_level(WindowLevel::AlwaysOnTop)
+                .with_inner_size(win_size)
+                .with_position(win_pos),
+        );
 
         let win = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
@@ -426,6 +435,11 @@ impl ApplicationHandler<UserWakeup> for OverlayApp {
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 self.scale_factor = scale_factor;
+            }
+            WindowEvent::Focused(false) | WindowEvent::Occluded(true) => {
+                if let Some(w) = &self.window {
+                    platform::maintain_topmost(w);
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let pos = [
@@ -554,6 +568,13 @@ impl ApplicationHandler<UserWakeup> for OverlayApp {
                         platform::set_window_passthrough(w, self.passthrough_active);
                     }
 
+                    if now.saturating_duration_since(self.last_topmost_check)
+                        >= Duration::from_millis(120)
+                    {
+                        self.last_topmost_check = now;
+                        platform::maintain_topmost(w);
+                    }
+
                     let show_hud = hud_enabled || vis.hud_opacity > 0.015;
                     let show_spectrum = spectrum_enabled || vis.spectrum_opacity > 0.015;
                     let show_config = config_open || vis.config_opacity > 0.015;
@@ -677,443 +698,6 @@ impl ApplicationHandler<UserWakeup> for OverlayApp {
             self.next_frame_at = now + Duration::from_millis(16);
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame_at));
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn setup_macos_tray(proxy: EventLoopProxy<UserWakeup>) -> Option<tray_icon::TrayIcon> {
-    use muda::{Menu, MenuEvent, MenuItem, Submenu};
-    use tray_icon::{Icon, TrayIconBuilder};
-
-    let menu = Menu::new();
-    let config_item = MenuItem::new("Configure Size & Glow...", true, None);
-    let p_bottom = MenuItem::new("Bottom", true, None);
-    let p_top = MenuItem::new("Top", true, None);
-    let p_left = MenuItem::new("Left", true, None);
-    let p_right = MenuItem::new("Right", true, None);
-    let placement_sub =
-        Submenu::with_items("Placement", true, &[&p_bottom, &p_top, &p_left, &p_right]).ok()?;
-    let spectrum_item = MenuItem::new("Toggle Status Spectrum", true, None);
-    let toggle_hud = MenuItem::new("Toggle HUD Bar", true, None);
-    let toggle_demo = MenuItem::new("Toggle Demo Mode", true, None);
-    let quit_item = MenuItem::new("Quit Aurora", true, None);
-    let config_id = config_item.id().clone();
-    let p_bottom_id = p_bottom.id().clone();
-    let p_top_id = p_top.id().clone();
-    let p_left_id = p_left.id().clone();
-    let p_right_id = p_right.id().clone();
-    let spectrum_id = spectrum_item.id().clone();
-    let hud_id = toggle_hud.id().clone();
-    let demo_id = toggle_demo.id().clone();
-    let quit_id = quit_item.id().clone();
-
-    let _ = menu.append(&config_item);
-    let _ = menu.append(&placement_sub);
-    let _ = menu.append(&spectrum_item);
-    let _ = menu.append(&toggle_hud);
-    let _ = menu.append(&toggle_demo);
-    let _ = menu.append(&quit_item);
-
-    // 16x16 procedural northern-lights arc icon
-    let mut rgba = vec![0u8; 16 * 16 * 4];
-    for y in 0..16u32 {
-        for x in 0..16u32 {
-            let idx = ((y * 16 + x) * 4) as usize;
-            let fx = (x as f32) / 15.0;
-            let fy = 1.0 - (y as f32) / 15.0;
-            let curve = 0.25 + 0.45 * (-(fx - 0.5).powi(2) * 8.0).exp();
-            let dist = (fy - curve).abs();
-            let a = (1.0 - (dist / 0.28)).clamp(0.0, 1.0);
-            if a > 0.05 {
-                rgba[idx] = (0.0 + fx * 120.0) as u8;
-                rgba[idx + 1] = 235;
-                rgba[idx + 2] = (160.0 + fx * 90.0) as u8;
-                rgba[idx + 3] = (a * 255.0) as u8;
-            }
-        }
-    }
-
-    let icon = Icon::from_rgba(rgba, 16, 16).ok()?;
-    let tray = TrayIconBuilder::new()
-        .with_menu(Box::new(menu))
-        .with_tooltip("Aurora Agent Status")
-        .with_icon(icon)
-        .build()
-        .ok()?;
-
-    std::thread::Builder::new()
-        .name("aurora-tray-menu".into())
-        .spawn(move || {
-            let rx = MenuEvent::receiver();
-            while let Ok(ev) = rx.recv() {
-                if ev.id == config_id {
-                    let _ = proxy.send_event(UserWakeup::ToggleConfig);
-                } else if ev.id == p_bottom_id {
-                    let _ = proxy.send_event(UserWakeup::SetPlacement(Placement::Bottom));
-                } else if ev.id == p_top_id {
-                    let _ = proxy.send_event(UserWakeup::SetPlacement(Placement::Top));
-                } else if ev.id == p_left_id {
-                    let _ = proxy.send_event(UserWakeup::SetPlacement(Placement::Left));
-                } else if ev.id == p_right_id {
-                    let _ = proxy.send_event(UserWakeup::SetPlacement(Placement::Right));
-                } else if ev.id == spectrum_id {
-                    let _ = proxy.send_event(UserWakeup::ToggleSpectrum);
-                } else if ev.id == hud_id {
-                    let _ = proxy.send_event(UserWakeup::ToggleHud);
-                } else if ev.id == demo_id {
-                    let _ = proxy.send_event(UserWakeup::ToggleDemo);
-                } else if ev.id == quit_id {
-                    let _ = proxy.send_event(UserWakeup::Quit);
-                    break;
-                }
-            }
-        })
-        .ok();
-
-    Some(tray)
-}
-
-mod platform {
-    use winit::dpi::{PhysicalPosition, PhysicalSize};
-    use winit::window::Window;
-
-    /// `NSWindowCollectionBehavior` bitmask for the macOS overlay window:
-    /// - `1 << 0` (`CanJoinAllSpaces`): stay visible across all Spaces.
-    /// - `1 << 3` (`Transient`): float in Spaces and hide during Mission Control / Exposé so a
-    ///   full-screen `NSStatusWindowLevel` window never blanks out Spaces-bar Desktop previews
-    ///   (must never use `Stationary` `1 << 4` or `Managed` `1 << 2`).
-    /// - `1 << 6` (`IgnoresCycle`): exclude from Cmd+` window cycling.
-    /// - `1 << 8` (`FullScreenAuxiliary`): allow displaying alongside full-screen apps.
-    /// - `1 << 12` (`FullScreenDisallowsTiling`): prevent Split View tiling.
-    pub(crate) const MACOS_OVERLAY_COLLECTION_BEHAVIOR: usize =
-        (1 << 0) | (1 << 3) | (1 << 6) | (1 << 8) | (1 << 12);
-
-    #[cfg(target_os = "macos")]
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct NSPoint {
-        x: f64,
-        y: f64,
-    }
-    #[cfg(target_os = "macos")]
-    unsafe impl objc::Encode for NSPoint {
-        fn encode() -> objc::Encoding {
-            unsafe { objc::Encoding::from_str("{CGPoint=dd}") }
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct NSSize {
-        width: f64,
-        height: f64,
-    }
-    #[cfg(target_os = "macos")]
-    unsafe impl objc::Encode for NSSize {
-        fn encode() -> objc::Encoding {
-            unsafe { objc::Encoding::from_str("{CGSize=dd}") }
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct NSRect {
-        origin: NSPoint,
-        size: NSSize,
-    }
-    #[cfg(target_os = "macos")]
-    unsafe impl objc::Encode for NSRect {
-        fn encode() -> objc::Encoding {
-            unsafe { objc::Encoding::from_str("{CGRect={CGPoint=dd}{CGSize=dd}}") }
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[allow(unexpected_cfgs)]
-    pub fn macos_set_accessory_app() {
-        use objc::runtime::Object;
-        use objc::{class, msg_send, sel, sel_impl};
-        unsafe {
-            let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
-            if !app.is_null() {
-                // NSApplicationActivationPolicyAccessory = 1 (no Dock icon)
-                let _: bool = msg_send![app, setActivationPolicy: 1isize];
-            }
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[allow(unexpected_cfgs)]
-    unsafe fn macos_set_nswindow_subrect(ns_window: *mut objc::runtime::Object, subrect: [f64; 4]) {
-        use objc::runtime::{Object, YES};
-        use objc::{class, msg_send, sel, sel_impl};
-
-        let mut screen: *mut Object = msg_send![ns_window, screen];
-        if screen.is_null() {
-            screen = msg_send![class!(NSScreen), mainScreen];
-        }
-        if !screen.is_null() {
-            let sf: NSRect = msg_send![screen, frame];
-            let frame = NSRect {
-                origin: NSPoint {
-                    x: sf.origin.x + subrect[0],
-                    y: sf.origin.y + (sf.size.height - subrect[3]),
-                },
-                size: NSSize {
-                    width: (subrect[2] - subrect[0]).max(32.0),
-                    height: (subrect[3] - subrect[1]).max(32.0),
-                },
-            };
-            let _: () = msg_send![ns_window, setFrame: frame display: YES];
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[allow(unexpected_cfgs)]
-    pub fn configure_overlay_window(window: &Window, subrect: [f64; 4]) {
-        use objc::runtime::{Object, NO, YES};
-        use objc::{class, msg_send, sel, sel_impl};
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-        if let Ok(handle) = window.window_handle() {
-            if let RawWindowHandle::AppKit(appkit) = handle.as_raw() {
-                unsafe {
-                    let ns_view = appkit.ns_view.as_ptr() as *mut Object;
-                    let ns_window: *mut Object = msg_send![ns_view, window];
-                    if !ns_window.is_null() {
-                        // NSStatusWindowLevel (25) floats above normal windows, Dock, and Menu Bar
-                        let _: () = msg_send![ns_window, setLevel: 25isize];
-                        let _: () = msg_send![ns_window, setHasShadow: NO];
-                        let _: () = msg_send![ns_window, setIgnoresMouseEvents: YES];
-                        let _: () = msg_send![ns_window, setOpaque: NO];
-                        let _: () = msg_send![ns_window, setHidesOnDeactivate: NO];
-                        let clear_color: *mut Object = msg_send![class!(NSColor), clearColor];
-                        let _: () = msg_send![ns_window, setBackgroundColor: clear_color];
-                        let _: () = msg_send![
-                            ns_window,
-                            setCollectionBehavior: MACOS_OVERLAY_COLLECTION_BEHAVIOR
-                        ];
-                        macos_set_nswindow_subrect(ns_window, subrect);
-                    }
-                }
-            }
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[allow(unexpected_cfgs)]
-    pub fn apply_window_subrect(
-        window: &Window,
-        _mon_pos_px: PhysicalPosition<i32>,
-        _scale: f64,
-        subrect: [f64; 4],
-    ) {
-        use objc::runtime::Object;
-        use objc::{msg_send, sel, sel_impl};
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-        if let Ok(handle) = window.window_handle() {
-            if let RawWindowHandle::AppKit(appkit) = handle.as_raw() {
-                unsafe {
-                    let ns_view = appkit.ns_view.as_ptr() as *mut Object;
-                    let ns_window: *mut Object = msg_send![ns_view, window];
-                    if !ns_window.is_null() {
-                        macos_set_nswindow_subrect(ns_window, subrect);
-                    }
-                }
-            }
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[allow(unexpected_cfgs)]
-    pub fn set_window_passthrough(window: &Window, passthrough: bool) {
-        use objc::runtime::{Object, NO, YES};
-        use objc::{class, msg_send, sel, sel_impl};
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-        let _ = window.set_cursor_hittest(!passthrough);
-        if let Ok(handle) = window.window_handle() {
-            if let RawWindowHandle::AppKit(appkit) = handle.as_raw() {
-                unsafe {
-                    let ns_view = appkit.ns_view.as_ptr() as *mut Object;
-                    let ns_window: *mut Object = msg_send![ns_view, window];
-                    if !ns_window.is_null() {
-                        let ignore = if passthrough { YES } else { NO };
-                        let _: () = msg_send![ns_window, setIgnoresMouseEvents: ignore];
-                        if !passthrough {
-                            let nil: *mut Object = std::ptr::null_mut();
-                            let _: () = msg_send![ns_window, makeKeyAndOrderFront: nil];
-                            let app: *mut Object =
-                                msg_send![class!(NSApplication), sharedApplication];
-                            if !app.is_null() {
-                                let _: () = msg_send![app, activateIgnoringOtherApps: YES];
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[allow(unexpected_cfgs)]
-    pub fn cursor_screen_uv(
-        window: &Window,
-        _mon_pos_px: PhysicalPosition<i32>,
-        _mon_size_px: PhysicalSize<u32>,
-    ) -> Option<[f32; 2]> {
-        use objc::runtime::Object;
-        use objc::{class, msg_send, sel, sel_impl};
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-        let handle = window.window_handle().ok()?;
-        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-            return None;
-        };
-        unsafe {
-            let ns_view = appkit.ns_view.as_ptr() as *mut Object;
-            let ns_window: *mut Object = msg_send![ns_view, window];
-            if ns_window.is_null() {
-                return None;
-            }
-            let mut screen: *mut Object = msg_send![ns_window, screen];
-            if screen.is_null() {
-                screen = msg_send![class!(NSScreen), mainScreen];
-            }
-            if screen.is_null() {
-                return None;
-            }
-            let mouse: NSPoint = msg_send![class!(NSEvent), mouseLocation];
-            let frame: NSRect = msg_send![screen, frame];
-            if frame.size.width <= 1.0 || frame.size.height <= 1.0 {
-                return None;
-            }
-            let ux = ((mouse.x - frame.origin.x) / frame.size.width) as f32;
-            let uy = ((mouse.y - frame.origin.y) / frame.size.height) as f32;
-            if (0.0..=1.0).contains(&ux) && (0.0..=1.0).contains(&uy) {
-                Some([ux, uy])
-            } else {
-                None
-            }
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    pub fn configure_overlay_window(window: &Window, _subrect: [f64; 4]) {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        use windows_sys::Win32::Foundation::HWND;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-            WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
-        };
-
-        if let Ok(handle) = window.window_handle() {
-            if let RawWindowHandle::Win32(win32) = handle.as_raw() {
-                unsafe {
-                    let hwnd = win32.hwnd.get() as HWND;
-                    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                    let new_ex = ex
-                        | (WS_EX_TOOLWINDOW as isize)
-                        | (WS_EX_NOACTIVATE as isize)
-                        | (WS_EX_TRANSPARENT as isize)
-                        | (WS_EX_LAYERED as isize);
-                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
-                }
-            }
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    pub fn set_window_passthrough(window: &Window, passthrough: bool) {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        use windows_sys::Win32::Foundation::HWND;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TRANSPARENT,
-        };
-
-        let _ = window.set_cursor_hittest(!passthrough);
-        if let Ok(handle) = window.window_handle() {
-            if let RawWindowHandle::Win32(win32) = handle.as_raw() {
-                unsafe {
-                    let hwnd = win32.hwnd.get() as HWND;
-                    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                    let new_ex = if passthrough {
-                        ex | (WS_EX_TRANSPARENT as isize)
-                    } else {
-                        ex & !(WS_EX_TRANSPARENT as isize)
-                    };
-                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
-                }
-            }
-        }
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn apply_window_subrect(
-        window: &Window,
-        mon_pos_px: PhysicalPosition<i32>,
-        scale: f64,
-        subrect: [f64; 4],
-    ) {
-        let s = scale.max(0.5);
-        let off_x = (subrect[0] * s).round() as i32;
-        let off_y = (subrect[1] * s).round() as i32;
-        let win_w = (((subrect[2] - subrect[0]) * s).round() as u32).max(32);
-        let win_h = (((subrect[3] - subrect[1]) * s).round() as u32).max(32);
-        window.set_outer_position(PhysicalPosition::new(
-            mon_pos_px.x + off_x,
-            mon_pos_px.y + off_y,
-        ));
-        let _ = window.request_inner_size(PhysicalSize::new(win_w, win_h));
-    }
-
-    #[cfg(target_os = "windows")]
-    pub fn cursor_screen_uv(
-        _window: &Window,
-        mon_pos_px: PhysicalPosition<i32>,
-        mon_size_px: PhysicalSize<u32>,
-    ) -> Option<[f32; 2]> {
-        use windows_sys::Win32::Foundation::POINT;
-        use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
-
-        unsafe {
-            let mut pt = POINT { x: 0, y: 0 };
-            if GetCursorPos(&mut pt) == 0 {
-                return None;
-            }
-            let w = mon_size_px.width as f32;
-            let h = mon_size_px.height as f32;
-            if w <= 1.0 || h <= 1.0 {
-                return None;
-            }
-            let ux = (pt.x - mon_pos_px.x) as f32 / w;
-            let uy = 1.0 - ((pt.y - mon_pos_px.y) as f32 / h);
-            if (0.0..=1.0).contains(&ux) && (0.0..=1.0).contains(&uy) {
-                Some([ux, uy])
-            } else {
-                None
-            }
-        }
-    }
-
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    pub fn configure_overlay_window(_window: &Window, _subrect: [f64; 4]) {}
-
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    pub fn set_window_passthrough(window: &Window, passthrough: bool) {
-        let _ = window.set_cursor_hittest(!passthrough);
-    }
-
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    pub fn cursor_screen_uv(
-        _window: &Window,
-        _mon_pos_px: PhysicalPosition<i32>,
-        _mon_size_px: PhysicalSize<u32>,
-    ) -> Option<[f32; 2]> {
-        None
     }
 }
 
