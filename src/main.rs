@@ -9,7 +9,8 @@ mod state;
 mod ui;
 
 use crate::config::{
-    clamp_height, clamp_width, Placement, UserConfig, DEFAULT_HEIGHT_SCALE, DEFAULT_WIDTH_SCALE,
+    clamp_glow, clamp_height, clamp_width, Placement, UserConfig, DEFAULT_GLOW_SCALE,
+    DEFAULT_HEIGHT_SCALE, DEFAULT_WIDTH_SCALE,
 };
 use crate::ipc::{http_get_status, http_post_control, send_udp_event, ControlCommand};
 use crate::overlay::UserWakeup;
@@ -86,6 +87,12 @@ fn run_overlay_cmd(args: &[String]) -> i32 {
                 i += 1;
                 if let Some(pct) = args.get(i).and_then(|s| s.parse::<f32>().ok()) {
                     cfg.height_scale = clamp_height(pct / 100.0);
+                }
+            }
+            "--glow" => {
+                i += 1;
+                if let Some(pct) = args.get(i).and_then(|s| s.parse::<f32>().ok()) {
+                    cfg.glow_scale = clamp_glow(pct / 100.0);
                 }
             }
             "--monitor" => {
@@ -366,6 +373,7 @@ fn run_config_cmd(args: &[String]) -> i32 {
 fn run_size_cmd(args: &[String]) -> i32 {
     let mut width_pct: Option<f32> = None;
     let mut height_pct: Option<f32> = None;
+    let mut glow_pct: Option<f32> = None;
     let mut reset = false;
 
     let mut i = 0;
@@ -387,6 +395,14 @@ fn run_size_cmd(args: &[String]) -> i32 {
                 };
                 height_pct = Some(val);
             }
+            "--glow" => {
+                i += 1;
+                let Some(val) = args.get(i).and_then(|s| s.parse::<f32>().ok()) else {
+                    eprintln!("--glow requires a percentage number (0..200)");
+                    return 2;
+                };
+                glow_pct = Some(val);
+            }
             "--reset" => reset = true,
             other => {
                 eprintln!("Unknown option: {other}");
@@ -396,12 +412,13 @@ fn run_size_cmd(args: &[String]) -> i32 {
         i += 1;
     }
 
-    if !reset && width_pct.is_none() && height_pct.is_none() {
+    if !reset && width_pct.is_none() && height_pct.is_none() && glow_pct.is_none() {
         let cfg = UserConfig::load();
         println!(
-            "Saved size: width={}%, height={}%",
+            "Saved size: width={}%, height={}%, glow={}%",
             (cfg.width_scale * 100.0).round() as u32,
-            (cfg.height_scale * 100.0).round() as u32
+            (cfg.height_scale * 100.0).round() as u32,
+            (cfg.glow_scale * 100.0).round() as u32
         );
         return 0;
     }
@@ -409,6 +426,7 @@ fn run_size_cmd(args: &[String]) -> i32 {
     match http_post_control(&ControlCommand {
         width_pct,
         height_pct,
+        glow_pct,
         reset_size: if reset { Some(true) } else { None },
         ..Default::default()
     }) {
@@ -422,6 +440,7 @@ fn run_size_cmd(args: &[String]) -> i32 {
             if reset {
                 cfg.width_scale = DEFAULT_WIDTH_SCALE;
                 cfg.height_scale = DEFAULT_HEIGHT_SCALE;
+                cfg.glow_scale = DEFAULT_GLOW_SCALE;
             } else {
                 if let Some(w) = width_pct {
                     cfg.width_scale = clamp_width(w / 100.0);
@@ -429,15 +448,19 @@ fn run_size_cmd(args: &[String]) -> i32 {
                 if let Some(h) = height_pct {
                     cfg.height_scale = clamp_height(h / 100.0);
                 }
+                if let Some(g) = glow_pct {
+                    cfg.glow_scale = clamp_glow(g / 100.0);
+                }
             }
             if let Err(e) = cfg.save() {
                 eprintln!("Failed to save config: {e}");
                 return 1;
             }
             println!(
-                "{{\"ok\":true,\"saved_offline\":true,\"width_pct\":{},\"height_pct\":{}}}",
+                "{{\"ok\":true,\"saved_offline\":true,\"width_pct\":{},\"height_pct\":{},\"glow_pct\":{}}}",
                 (cfg.width_scale * 100.0).round() as u32,
-                (cfg.height_scale * 100.0).round() as u32
+                (cfg.height_scale * 100.0).round() as u32,
+                (cfg.glow_scale * 100.0).round() as u32
             );
             0
         }
@@ -568,11 +591,11 @@ fn print_help() {
     println!(
         "Aurora — Northern-lights status overlay for AI agent harnesses\n\n\
          USAGE:\n  \
-           aurora [run] [--hud] [--spectrum] [--placement bottom|top|left|right] [--demo] [--config] [--width PCT] [--height PCT] [--monitor INDEX] [--idle-dim-secs N]\n  \
+           aurora [run] [--hud] [--spectrum] [--placement bottom|top|left|right] [--demo] [--config] [--width PCT] [--height PCT] [--glow PCT] [--monitor INDEX] [--idle-dim-secs N]\n  \
            aurora config [on|off|toggle]\n  \
            aurora spectrum [on|off|toggle]\n  \
            aurora placement [bottom|top|left|right]\n  \
-           aurora size [--width 15..100] [--height 20..200] [--reset]\n  \
+           aurora size [--width 15..100] [--height 20..200] [--glow 0..200] [--reset]\n  \
            aurora hook <antigravity|claude|gemini>\n  \
            aurora emit <idle|active|synthesis|intervention> [--harness NAME] [--session ID] [--agents N] [--label TEXT]\n  \
            aurora hud [on|off|toggle]\n  \

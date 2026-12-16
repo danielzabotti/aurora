@@ -10,6 +10,10 @@ pub const DEFAULT_HEIGHT_SCALE: f32 = 1.00;
 pub const MIN_HEIGHT_SCALE: f32 = 0.20;
 pub const MAX_HEIGHT_SCALE: f32 = 2.00;
 
+pub const DEFAULT_GLOW_SCALE: f32 = 1.00;
+pub const MIN_GLOW_SCALE: f32 = 0.00;
+pub const MAX_GLOW_SCALE: f32 = 2.00;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Placement {
@@ -55,6 +59,7 @@ impl Placement {
 pub struct UserConfig {
     pub width_scale: f32,
     pub height_scale: f32,
+    pub glow_scale: f32,
     pub hud_enabled: bool,
     pub spectrum_enabled: bool,
     pub placement: Placement,
@@ -66,6 +71,7 @@ impl Default for UserConfig {
         Self {
             width_scale: DEFAULT_WIDTH_SCALE,
             height_scale: DEFAULT_HEIGHT_SCALE,
+            glow_scale: DEFAULT_GLOW_SCALE,
             hud_enabled: false,
             spectrum_enabled: false,
             placement: Placement::Bottom,
@@ -78,6 +84,7 @@ impl UserConfig {
     pub fn clamped(mut self) -> Self {
         self.width_scale = clamp_width(self.width_scale);
         self.height_scale = clamp_height(self.height_scale);
+        self.glow_scale = clamp_glow(self.glow_scale);
         self
     }
 
@@ -133,6 +140,14 @@ pub fn clamp_height(v: f32) -> f32 {
     }
 }
 
+pub fn clamp_glow(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(MIN_GLOW_SCALE, MAX_GLOW_SCALE)
+    } else {
+        DEFAULT_GLOW_SCALE
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +157,7 @@ mod tests {
         let cfg = UserConfig {
             width_scale: 2.5,
             height_scale: 0.01,
+            glow_scale: 4.0,
             hud_enabled: true,
             spectrum_enabled: true,
             placement: Placement::Left,
@@ -150,10 +166,18 @@ mod tests {
         .clamped();
         assert!((cfg.width_scale - MAX_WIDTH_SCALE).abs() < 1e-6);
         assert!((cfg.height_scale - MIN_HEIGHT_SCALE).abs() < 1e-6);
+        assert!((cfg.glow_scale - MAX_GLOW_SCALE).abs() < 1e-6);
         assert_eq!(Placement::parse("TOP"), Some(Placement::Top));
 
         let json = serde_json::to_string(&cfg).unwrap();
         let parsed = serde_json::from_str::<UserConfig>(&json).unwrap().clamped();
         assert_eq!(parsed, cfg);
+
+        // Legacy config JSON without glow_scale defaults to 1.0
+        let legacy = r#"{"width_scale":0.6,"height_scale":0.8,"hud_enabled":false,"spectrum_enabled":false,"placement":"right","idle_dim_secs":20}"#;
+        let parsed_legacy = serde_json::from_str::<UserConfig>(legacy)
+            .unwrap()
+            .clamped();
+        assert!((parsed_legacy.glow_scale - DEFAULT_GLOW_SCALE).abs() < 1e-6);
     }
 }

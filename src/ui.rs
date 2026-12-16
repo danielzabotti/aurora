@@ -1,5 +1,6 @@
 use crate::config::{
-    Placement, MAX_HEIGHT_SCALE, MAX_WIDTH_SCALE, MIN_HEIGHT_SCALE, MIN_WIDTH_SCALE,
+    Placement, MAX_GLOW_SCALE, MAX_HEIGHT_SCALE, MAX_WIDTH_SCALE, MIN_GLOW_SCALE, MIN_HEIGHT_SCALE,
+    MIN_WIDTH_SCALE,
 };
 use crate::font::FontAtlas;
 use crate::renderer::{push_text, GlyphInstance, InterpolatedVisual, UiQuadInstance};
@@ -9,6 +10,7 @@ use crate::state::{AuroraStore, VisualState};
 pub enum SliderKind {
     Width,
     Height,
+    Glow,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -36,6 +38,8 @@ pub struct ConfigCardLayout {
     pub width_hit: [f32; 4],
     pub height_track: [f32; 4],
     pub height_hit: [f32; 4],
+    pub glow_track: [f32; 4],
+    pub glow_hit: [f32; 4],
     pub reset_rect: [f32; 4],
     pub hud_rect: [f32; 4],
     pub spectrum_rect: [f32; 4],
@@ -47,7 +51,7 @@ impl ConfigCardLayout {
     pub fn compute(w_px: f32, h_px: f32, scale: f32) -> Self {
         let s = scale.max(1.0);
         let card_w = (436.0 * s).min(w_px - 24.0 * s).max(280.0 * s);
-        let card_h = 238.0 * s;
+        let card_h = 288.0 * s;
 
         let x0 = ((w_px - card_w) * 0.5).max(8.0 * s);
         let y0 = ((h_px - card_h) * 0.5).max(12.0 * s);
@@ -108,7 +112,17 @@ impl ConfigCardLayout {
             hy1 + 10.0 * s,
         ];
 
-        let btn_y0 = y0 + 194.0 * s;
+        let gy0 = y0 + 206.0 * s;
+        let gy1 = gy0 + 8.0 * s;
+        let glow_track = [track_x0, gy0, track_x1, gy1];
+        let glow_hit = [
+            track_x0 - 8.0 * s,
+            gy0 - 10.0 * s,
+            track_x1 + 8.0 * s,
+            gy1 + 10.0 * s,
+        ];
+
+        let btn_y0 = y0 + 244.0 * s;
         let btn_y1 = btn_y0 + 28.0 * s;
         let reset_rect = [track_x0, btn_y0, track_x0 + 76.0 * s, btn_y1];
         let hud_rect = [
@@ -133,6 +147,8 @@ impl ConfigCardLayout {
             width_hit,
             height_track,
             height_hit,
+            glow_track,
+            glow_hit,
             reset_rect,
             hud_rect,
             spectrum_rect,
@@ -203,6 +219,13 @@ pub fn handle_mouse_press(
         return UiAction::UpdatedDimensions;
     }
 
+    if rect_contains(layout.glow_hit, pos_px) {
+        ui.dragging = Some(SliderKind::Glow);
+        let v = slider_value_from_x(layout.glow_track, pos_px[0], MIN_GLOW_SCALE, MAX_GLOW_SCALE);
+        store.set_glow(v);
+        return UiAction::UpdatedDimensions;
+    }
+
     if rect_contains(layout.reset_rect, pos_px) {
         store.reset_dimensions();
         store.save_config();
@@ -261,6 +284,12 @@ pub fn handle_cursor_move(
             store.set_dimensions(None, Some(v));
             true
         }
+        Some(SliderKind::Glow) => {
+            let v =
+                slider_value_from_x(layout.glow_track, pos_px[0], MIN_GLOW_SCALE, MAX_GLOW_SCALE);
+            store.set_glow(v);
+            true
+        }
         None => false,
     }
 }
@@ -274,6 +303,7 @@ pub fn handle_mouse_release(ui: &mut UiInteractionState, store: &mut AuroraStore
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_config_card_primitives(
     atlas: &FontAtlas,
     layout: &ConfigCardLayout,
@@ -281,6 +311,7 @@ pub fn build_config_card_primitives(
     vis: &InterpolatedVisual,
     width_scale: f32,
     height_scale: f32,
+    glow_scale: f32,
     hud_enabled: bool,
     spectrum_enabled: bool,
     placement: Placement,
@@ -480,6 +511,48 @@ pub fn build_config_card_primitives(
         accent_a,
         accent_b,
         ui.dragging == Some(SliderKind::Height) || rect_contains(layout.height_hit, ui.cursor_px),
+    );
+
+    // Slider 3: Atmospheric Glow
+    let glow_pct = (glow_scale * 100.0).round() as u32;
+    let g_val_str = if glow_pct == 0 {
+        "OFF (0%)".to_string()
+    } else {
+        format!("{glow_pct}%")
+    };
+    let g_label_y = layout.glow_track[1] - body_h - 6.0 * s;
+    push_text(
+        &mut glyphs,
+        atlas,
+        "ATMOSPHERIC GLOW",
+        layout.glow_track[0],
+        g_label_y,
+        body_h,
+        s,
+        label_col,
+    );
+    let g_val_x = layout.glow_track[2] - (g_val_str.chars().count() as f32) * body_cw;
+    push_text(
+        &mut glyphs,
+        atlas,
+        &g_val_str,
+        g_val_x,
+        g_label_y,
+        body_h,
+        s,
+        crest,
+    );
+
+    let g_t = slider_t_from_value(glow_scale, MIN_GLOW_SCALE, MAX_GLOW_SCALE);
+    push_slider_quads(
+        &mut quads,
+        layout.glow_track,
+        g_t,
+        s,
+        op,
+        accent_a,
+        accent_b,
+        ui.dragging == Some(SliderKind::Glow) || rect_contains(layout.glow_hit, ui.cursor_px),
     );
 
     // Bottom buttons: [RESET], [HUD: ON/OFF], [LEGEND], [DONE]
@@ -948,12 +1021,38 @@ mod tests {
         assert!(handle_mouse_release(&mut ui, &mut store));
         assert_eq!(ui.dragging, None);
 
-        // Click reset -> back to 0.70
+        // Drag glow slider to far right -> 2.0 (200%), then far left -> 0.0 (0%)
+        let g_mid_x = (layout.glow_track[0] + layout.glow_track[2]) * 0.5;
+        let g_mid_y = (layout.glow_track[1] + layout.glow_track[3]) * 0.5;
+        let g_act = handle_mouse_press(&mut ui, &layout, &mut store, [g_mid_x, g_mid_y]);
+        assert!(matches!(g_act, UiAction::UpdatedDimensions));
+        assert_eq!(ui.dragging, Some(SliderKind::Glow));
+        assert!((store.glow_scale - 1.0).abs() < 0.02);
+
+        assert!(handle_cursor_move(
+            &mut ui,
+            &layout,
+            &mut store,
+            [layout.glow_track[2] + 50.0, g_mid_y]
+        ));
+        assert!((store.glow_scale - MAX_GLOW_SCALE).abs() < 1e-5);
+
+        assert!(handle_cursor_move(
+            &mut ui,
+            &layout,
+            &mut store,
+            [layout.glow_track[0] - 50.0, g_mid_y]
+        ));
+        assert!((store.glow_scale - MIN_GLOW_SCALE).abs() < 1e-5);
+        assert!(handle_mouse_release(&mut ui, &mut store));
+
+        // Click reset -> back to 0.70 width, 1.0 height, 1.0 glow
         let rx = (layout.reset_rect[0] + layout.reset_rect[2]) * 0.5;
         let ry = (layout.reset_rect[1] + layout.reset_rect[3]) * 0.5;
         let reset_act = handle_mouse_press(&mut ui, &layout, &mut store, [rx, ry]);
         assert!(matches!(reset_act, UiAction::UpdatedDimensions));
         assert!((store.width_scale - 0.70).abs() < 1e-5);
+        assert!((store.glow_scale - 1.0).abs() < 1e-5);
 
         // Click Top placement pill -> updates store.placement
         let px = (layout.placement_rects[1][0] + layout.placement_rects[1][2]) * 0.5;
@@ -984,7 +1083,7 @@ mod tests {
 
         let atlas = FontAtlas::build();
         let target = store.resolve_visual(std::time::Instant::now());
-        let vis = InterpolatedVisual::from_target(&target, false, true, 0.70, 1.0, false);
+        let vis = InterpolatedVisual::from_target(&target, false, true, 0.70, 1.0, 1.0, false);
         let (quads, glyphs) = build_spectrum_card_primitives(
             &atlas,
             1440.0,

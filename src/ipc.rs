@@ -27,6 +27,8 @@ pub struct ControlCommand {
     #[serde(default)]
     pub height_pct: Option<f32>,
     #[serde(default)]
+    pub glow_pct: Option<f32>,
+    #[serde(default)]
     pub reset_size: Option<bool>,
     #[serde(default)]
     pub quit: Option<bool>,
@@ -192,7 +194,17 @@ fn handle_http_conn(
         },
         ("POST", "/v1/control") => match serde_json::from_str::<ControlCommand>(body) {
             Ok(cmd) => {
-                let (hud, spectrum, placement, demo, config_open, width_pct, height_pct, quit) = {
+                let (
+                    hud,
+                    spectrum,
+                    placement,
+                    demo,
+                    config_open,
+                    width_pct,
+                    height_pct,
+                    glow_pct,
+                    quit,
+                ) = {
                     let mut guard = store.lock().unwrap();
                     let mut should_save = false;
                     if let Some(h) = cmd.hud.as_deref() {
@@ -267,12 +279,18 @@ fn handle_http_conn(
                     if cmd.reset_size == Some(true) {
                         guard.reset_dimensions();
                         should_save = true;
-                    } else if cmd.width_pct.is_some() || cmd.height_pct.is_some() {
-                        guard.set_dimensions(
-                            cmd.width_pct.map(|p| p / 100.0),
-                            cmd.height_pct.map(|p| p / 100.0),
-                        );
-                        should_save = true;
+                    } else {
+                        if cmd.width_pct.is_some() || cmd.height_pct.is_some() {
+                            guard.set_dimensions(
+                                cmd.width_pct.map(|p| p / 100.0),
+                                cmd.height_pct.map(|p| p / 100.0),
+                            );
+                            should_save = true;
+                        }
+                        if let Some(g) = cmd.glow_pct {
+                            guard.set_glow(g / 100.0);
+                            should_save = true;
+                        }
                     }
                     if should_save {
                         guard.save_config();
@@ -288,6 +306,7 @@ fn handle_http_conn(
                         guard.config_open,
                         (guard.width_scale * 100.0).round() as u32,
                         (guard.height_scale * 100.0).round() as u32,
+                        (guard.glow_scale * 100.0).round() as u32,
                         guard.quit_requested,
                     )
                 };
@@ -301,6 +320,7 @@ fn handle_http_conn(
                     "config_open": config_open,
                     "width_pct": width_pct,
                     "height_pct": height_pct,
+                    "glow_pct": glow_pct,
                     "quit_requested": quit
                 })
                 .to_string();

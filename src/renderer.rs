@@ -32,7 +32,7 @@ struct AuroraUniforms {
     screen_logical_w: f32,
     screen_logical_h: f32,
     hover_visibility: f32,
-    _pad0: f32,
+    glow_scale: f32,
     uv_rect: [f32; 4],
 }
 
@@ -91,6 +91,7 @@ pub struct InterpolatedVisual {
     pub config_opacity: f32,
     pub width_scale: f32,
     pub height_scale: f32,
+    pub glow_scale: f32,
     pub hover_visibility: f32,
     pub idle_level: f32,
     pub elapsed: f32,
@@ -103,6 +104,7 @@ impl InterpolatedVisual {
         spectrum_enabled: bool,
         width_scale: f32,
         height_scale: f32,
+        glow_scale: f32,
         config_open: bool,
     ) -> Self {
         Self {
@@ -122,6 +124,7 @@ impl InterpolatedVisual {
             config_opacity: if config_open { 1.0 } else { 0.0 },
             width_scale,
             height_scale,
+            glow_scale,
             hover_visibility: 1.0,
             idle_level: t.idle_level,
             elapsed: 0.0,
@@ -137,6 +140,7 @@ impl InterpolatedVisual {
         spectrum_enabled: bool,
         width_scale: f32,
         height_scale: f32,
+        glow_scale: f32,
         config_open: bool,
         is_hovered: bool,
     ) {
@@ -169,6 +173,7 @@ impl InterpolatedVisual {
         self.config_opacity += (target_cfg - self.config_opacity) * kh;
         self.width_scale += (width_scale - self.width_scale) * kh;
         self.height_scale += (height_scale - self.height_scale) * kh;
+        self.glow_scale += (glow_scale - self.glow_scale) * kh;
 
         let target_vis = if is_hovered && !config_open { 0.0 } else { 1.0 };
         let kv = if target_vis < 0.5 {
@@ -300,7 +305,7 @@ impl AuroraRenderer {
                 screen_logical_w: config.width.max(320) as f32,
                 screen_logical_h: config.height.max(320) as f32,
                 hover_visibility: 1.0,
-                _pad0: 0.0,
+                glow_scale: 1.0,
                 uv_rect: [0.0, 0.0, 1.0, 1.0],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -638,6 +643,7 @@ impl AuroraRenderer {
         ui_state: &UiInteractionState,
         width_scale: f32,
         height_scale: f32,
+        glow_scale: f32,
         scale_factor: f64,
         vp: ViewportGeometry,
     ) -> Result<(), wgpu::SurfaceError> {
@@ -664,7 +670,7 @@ impl AuroraRenderer {
             screen_logical_w: (vp.mon_w_px as f64 * inv_scale) as f32,
             screen_logical_h: (vp.mon_h_px as f64 * inv_scale) as f32,
             hover_visibility: vis.hover_visibility,
-            _pad0: 0.0,
+            glow_scale: vis.glow_scale,
             uv_rect: vp.uv_rect,
         };
         self.queue
@@ -727,6 +733,7 @@ impl AuroraRenderer {
                     vis,
                     width_scale,
                     height_scale,
+                    glow_scale,
                     snap.hud_enabled,
                     snap.spectrum_enabled,
                     snap.placement,
@@ -938,7 +945,7 @@ mod tests {
         let store = AuroraStore::new(false, false, 20);
         let t0 = Instant::now();
         let idle = store.resolve_visual(t0);
-        let mut vis = InterpolatedVisual::from_target(&idle, false, false, 0.70, 1.0, false);
+        let mut vis = InterpolatedVisual::from_target(&idle, false, false, 0.70, 1.0, 1.0, false);
 
         // Simulate 500s of runtime so elapsed is large
         vis.elapsed = 500.0;
@@ -952,7 +959,7 @@ mod tests {
 
         // One 16ms frame after switching from Idle (0.32) to Synthesis (0.88)
         vis.step(
-            0.016, &synthesis, 0.28, false, false, 0.70, 1.0, false, false,
+            0.016, &synthesis, 0.28, false, false, 0.70, 1.0, 1.0, false, false,
         );
         let delta = vis.wave_phase - phase_before;
         assert!(

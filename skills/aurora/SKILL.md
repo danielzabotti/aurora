@@ -77,7 +77,7 @@ All control subcommands talk to the running overlay on `127.0.0.1:47832` (and pe
 ```bash
 aurora status
 aurora placement <bottom|top|left|right>
-aurora size --width 70 --height 100
+aurora size --width 70 --height 100 --glow 100
 aurora size --reset
 aurora hud <on|off|toggle>
 aurora spectrum <on|off|toggle>

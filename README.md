@@ -119,17 +119,17 @@ aurora --hud
 aurora --spectrum
 aurora --placement top
 
-# Open the interactive Horizontal & Vertical size sliders on startup
+# Open the interactive size & atmospheric glow sliders on startup
 aurora --config
 
 # Preview all 4 northern-lights states + dimmed idle mode
 aurora --demo
 
-# Live control, placement, size sliders, legend & inspection
+# Live control, placement, size/glow sliders, legend & inspection
 aurora config toggle
 aurora placement <bottom|top|left|right>
 aurora spectrum toggle
-aurora size --width 60 --height 130
+aurora size --width 60 --height 130 --glow 120
 aurora size --reset
 aurora hud toggle
 aurora demo toggle
@@ -187,14 +187,14 @@ aurora uninstall <antigravity|claude|gemini|all>
 - **HTTP** (`127.0.0.1:47832`):
   - `GET /v1/status`
   - `POST /v1/events`
-  - `POST /v1/control` (`{"hud":"toggle","spectrum":"toggle","placement":"bottom","demo":"off","config":"toggle","width_pct":70,"height_pct":100,"quit":false}`)
+  - `POST /v1/control` (`{"hud":"toggle","spectrum":"toggle","placement":"bottom","demo":"off","config":"toggle","width_pct":70,"height_pct":100,"glow_pct":100,"quit":false}`)
 
-## Placement, Hover-to-Hide, Size Sliders & Persistence
+## Placement, Hover-to-Hide, Size & Glow Sliders & Persistence
 
-- **4-Edge Placement**: Anchor Aurora to **Bottom**, **Top**, **Left**, or **Right** via the macOS menu bar (**Placement** submenu), the **`BOTTOM / TOP / LEFT / RIGHT`** pills inside **Configure Size...**, or `aurora placement <bottom|top|left|right>`.
+- **4-Edge Placement**: Anchor Aurora to **Bottom**, **Top**, **Left**, or **Right** via the macOS menu bar (**Placement** submenu), the **`BOTTOM / TOP / LEFT / RIGHT`** pills inside **Configure Size & Glow...**, or `aurora placement <bottom|top|left|right>`.
 - **Hardline Hover-to-Hide**: Moving your cursor onto the active aurora body (from its top ribbon hardlines inward to the screen edge) automatically fades Aurora out so underlying menus, docks, and tabs are never blocked; moving away or above the hardlines brings it right back.
-- Open the **Status Spectrum** color legend anytime from the macOS menu bar tray (**Toggle Status Spectrum**), via the **[LEGEND]** button inside the size slider card, or via CLI (`aurora spectrum toggle`).
-- Open the interactive slider panel from the macOS menu bar tray (**Configure Size...**) or via CLI (`aurora config`), then drag **Horizontal Width** (`15%–100%`) and **Vertical Height** (`20%–200%`) while watching the northern lights resize live underneath.
+- Open the **Status Spectrum** color legend anytime from the macOS menu bar tray (**Toggle Status Spectrum**), via the **[LEGEND]** button inside the configuration card, or via CLI (`aurora spectrum toggle`).
+- Open the interactive slider panel from the macOS menu bar tray (**Configure Size & Glow...**) or via CLI (`aurora config`), then drag **Horizontal Width** (`15%–100%`), **Vertical Height** (`20%–200%`), and **Atmospheric Glow** (`0%–200%`) while watching the northern lights update live underneath.
 - Preferences are automatically saved to `~/.config/aurora/config.json` (macOS/Linux) or `%APPDATA%\aurora\config.json` (Windows).
 
 ## macOS Gatekeeper & Release Signing

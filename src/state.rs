@@ -1,5 +1,6 @@
 use crate::config::{
-    clamp_height, clamp_width, Placement, UserConfig, DEFAULT_HEIGHT_SCALE, DEFAULT_WIDTH_SCALE,
+    clamp_glow, clamp_height, clamp_width, Placement, UserConfig, DEFAULT_GLOW_SCALE,
+    DEFAULT_HEIGHT_SCALE, DEFAULT_WIDTH_SCALE,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -80,6 +81,7 @@ pub struct StatusSnapshot {
     pub idle_level: f32,
     pub width_pct: u32,
     pub height_pct: u32,
+    pub glow_pct: u32,
     pub config_open: bool,
     pub active_agents: u32,
     pub active_sessions: u32,
@@ -125,6 +127,7 @@ pub struct AuroraStore {
     pub pulse_energy: f32,
     pub width_scale: f32,
     pub height_scale: f32,
+    pub glow_scale: f32,
     pub config_open: bool,
     pub quit_requested: bool,
 }
@@ -146,6 +149,7 @@ impl AuroraStore {
             pulse_energy: 0.0,
             width_scale: DEFAULT_WIDTH_SCALE,
             height_scale: DEFAULT_HEIGHT_SCALE,
+            glow_scale: DEFAULT_GLOW_SCALE,
             config_open: false,
             quit_requested: false,
         }
@@ -157,6 +161,7 @@ impl AuroraStore {
         s.placement = cfg.placement;
         s.width_scale = clamp_width(cfg.width_scale);
         s.height_scale = clamp_height(cfg.height_scale);
+        s.glow_scale = clamp_glow(cfg.glow_scale);
         s.config_open = config_open;
         s
     }
@@ -171,9 +176,15 @@ impl AuroraStore {
         self.last_activity_at = Instant::now();
     }
 
+    pub fn set_glow(&mut self, glow_scale: f32) {
+        self.glow_scale = clamp_glow(glow_scale);
+        self.last_activity_at = Instant::now();
+    }
+
     pub fn reset_dimensions(&mut self) {
         self.width_scale = DEFAULT_WIDTH_SCALE;
         self.height_scale = DEFAULT_HEIGHT_SCALE;
+        self.glow_scale = DEFAULT_GLOW_SCALE;
         self.last_activity_at = Instant::now();
     }
 
@@ -181,6 +192,7 @@ impl AuroraStore {
         UserConfig {
             width_scale: self.width_scale,
             height_scale: self.height_scale,
+            glow_scale: self.glow_scale,
             hud_enabled: self.hud_enabled,
             spectrum_enabled: self.spectrum_enabled,
             placement: self.placement,
@@ -446,6 +458,7 @@ impl AuroraStore {
             idle_level: params.idle_level,
             width_pct: (self.width_scale * 100.0).round() as u32,
             height_pct: (self.height_scale * 100.0).round() as u32,
+            glow_pct: (self.glow_scale * 100.0).round() as u32,
             config_open: self.config_open,
             active_agents: if self.demo_mode {
                 match params.state {

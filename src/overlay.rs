@@ -97,6 +97,10 @@ fn quantize_up_05(val: f32) -> f32 {
     ((val * 20.0).ceil() / 20.0).clamp(0.15, 2.0)
 }
 
+fn quantize_glow_up_05(val: f32) -> f32 {
+    ((val * 20.0).ceil() / 20.0).clamp(0.0, 2.0)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compute_subwindow_logical_rect(
     mon_w: f64,
@@ -104,6 +108,7 @@ pub(crate) fn compute_subwindow_logical_rect(
     placement: Placement,
     width_scale: f32,
     height_scale: f32,
+    glow_scale: f32,
     show_hud: bool,
     show_spectrum: bool,
     show_config: bool,
@@ -111,10 +116,14 @@ pub(crate) fn compute_subwindow_logical_rect(
     let mw = mon_w.max(320.0);
     let mh = mon_h.max(320.0);
 
-    let (eff_w_scale, eff_h_scale) = if show_config {
-        (1.0_f32, 2.0_f32)
+    let (eff_w_scale, eff_h_scale, eff_glow_scale) = if show_config {
+        (1.0_f32, 2.0_f32, 2.0_f32)
     } else {
-        (quantize_up_05(width_scale), quantize_up_05(height_scale))
+        (
+            quantize_up_05(width_scale),
+            quantize_up_05(height_scale),
+            quantize_glow_up_05(glow_scale),
+        )
     };
 
     let perp_limit = match placement {
@@ -126,7 +135,8 @@ pub(crate) fn compute_subwindow_logical_rect(
     } else {
         0.0
     };
-    let reach = ((140.0 * (eff_h_scale.max(0.20) as f64) * 2.15) + hud_extra + 12.0)
+    let max_y_reach = 1.65 + 1.45 * (eff_glow_scale as f64);
+    let reach = ((140.0 * (eff_h_scale.max(0.20) as f64) * max_y_reach) + hud_extra + 12.0)
         .clamp(48.0, perp_limit);
     let half_w = ((eff_w_scale as f64) * 0.5).max(0.06);
     let a0 = (0.5 - half_w - 0.04).clamp(0.0, 1.0);
@@ -252,12 +262,21 @@ impl ApplicationHandler<UserWakeup> for OverlayApp {
         #[cfg(target_os = "macos")]
         platform::macos_set_accessory_app();
 
-        let (placement, width_scale, height_scale, hud_enabled, spectrum_enabled, config_open) = {
+        let (
+            placement,
+            width_scale,
+            height_scale,
+            glow_scale,
+            hud_enabled,
+            spectrum_enabled,
+            config_open,
+        ) = {
             let g = self.store.lock().unwrap();
             (
                 g.placement,
                 g.width_scale,
                 g.height_scale,
+                g.glow_scale,
                 g.hud_enabled,
                 g.spectrum_enabled,
                 g.config_open,
@@ -285,6 +304,7 @@ impl ApplicationHandler<UserWakeup> for OverlayApp {
             placement,
             width_scale,
             height_scale,
+            glow_scale,
             hud_enabled,
             spectrum_enabled,
             config_open,
@@ -333,6 +353,7 @@ impl ApplicationHandler<UserWakeup> for OverlayApp {
                     spectrum_enabled,
                     width_scale,
                     height_scale,
+                    glow_scale,
                     config_open,
                 ));
                 self.renderer = Some(r);
@@ -491,6 +512,7 @@ impl ApplicationHandler<UserWakeup> for OverlayApp {
                     placement,
                     width_scale,
                     height_scale,
+                    glow_scale,
                     config_open,
                     snap,
                     quit,
@@ -504,11 +526,12 @@ impl ApplicationHandler<UserWakeup> for OverlayApp {
                     let pl = g.placement;
                     let ws = g.width_scale;
                     let hs = g.height_scale;
+                    let gs = g.glow_scale;
                     let cfg_open = g.config_open;
                     let snap = g.snapshot(now);
                     let quit = g.quit_requested;
                     (
-                        target, pulse, hud, spectrum, pl, ws, hs, cfg_open, snap, quit,
+                        target, pulse, hud, spectrum, pl, ws, hs, gs, cfg_open, snap, quit,
                     )
                 };
 
@@ -543,6 +566,7 @@ impl ApplicationHandler<UserWakeup> for OverlayApp {
                         placement,
                         width_scale,
                         height_scale,
+                        glow_scale,
                         show_hud,
                         show_spectrum,
                         show_config,
@@ -594,6 +618,7 @@ impl ApplicationHandler<UserWakeup> for OverlayApp {
                         spectrum_enabled,
                         width_scale,
                         height_scale,
+                        glow_scale,
                         config_open,
                         self.is_hovered,
                     );
@@ -610,6 +635,7 @@ impl ApplicationHandler<UserWakeup> for OverlayApp {
                         &self.ui_state,
                         width_scale,
                         height_scale,
+                        glow_scale,
                         self.scale_factor,
                         vp,
                     ) {
@@ -660,7 +686,7 @@ fn setup_macos_tray(proxy: EventLoopProxy<UserWakeup>) -> Option<tray_icon::Tray
     use tray_icon::{Icon, TrayIconBuilder};
 
     let menu = Menu::new();
-    let config_item = MenuItem::new("Configure Size...", true, None);
+    let config_item = MenuItem::new("Configure Size & Glow...", true, None);
     let p_bottom = MenuItem::new("Bottom", true, None);
     let p_top = MenuItem::new("Top", true, None);
     let p_left = MenuItem::new("Left", true, None);
@@ -1106,12 +1132,13 @@ mod tests {
             Placement::Right,
             0.635,
             0.239,
+            1.0,
             false,
             false,
             false,
         );
         assert!((right[2] - mon_w).abs() < 1e-6);
-        assert!(right[2] - right[0] < 120.0);
+        assert!(right[2] - right[0] < 140.0);
 
         for placement in [
             Placement::Bottom,
@@ -1119,27 +1146,30 @@ mod tests {
             Placement::Left,
             Placement::Right,
         ] {
-            for show_hud in [false, true] {
-                for show_spectrum in [false, true] {
-                    for show_config in [false, true] {
-                        let r = compute_subwindow_logical_rect(
-                            mon_w,
-                            mon_h,
-                            placement,
-                            1.0,
-                            2.0,
-                            show_hud,
-                            show_spectrum,
-                            show_config,
-                        );
-                        assert!(r[0] >= 0.0 && r[2] <= mon_w && r[2] > r[0]);
-                        assert!(r[1] >= 0.0 && r[3] <= mon_h && r[3] > r[1]);
-                        let covers_all =
-                            (r[2] - r[0]) >= mon_w - 8.0 && (r[3] - r[1]) >= mon_h - 8.0;
-                        assert!(
-                            !covers_all,
-                            "subwindow covered full display for {placement:?} hud={show_hud} spec={show_spectrum} cfg={show_config}: {r:?}"
-                        );
+            for glow_scale in [0.0, 1.0, 2.0] {
+                for show_hud in [false, true] {
+                    for show_spectrum in [false, true] {
+                        for show_config in [false, true] {
+                            let r = compute_subwindow_logical_rect(
+                                mon_w,
+                                mon_h,
+                                placement,
+                                1.0,
+                                2.0,
+                                glow_scale,
+                                show_hud,
+                                show_spectrum,
+                                show_config,
+                            );
+                            assert!(r[0] >= 0.0 && r[2] <= mon_w && r[2] > r[0]);
+                            assert!(r[1] >= 0.0 && r[3] <= mon_h && r[3] > r[1]);
+                            let covers_all =
+                                (r[2] - r[0]) >= mon_w - 8.0 && (r[3] - r[1]) >= mon_h - 8.0;
+                            assert!(
+                                !covers_all,
+                                "subwindow covered full display for {placement:?} glow={glow_scale} hud={show_hud} spec={show_spectrum} cfg={show_config}: {r:?}"
+                            );
+                        }
                     }
                 }
             }
@@ -1155,6 +1185,7 @@ mod tests {
             Placement::Bottom,
             0.70,
             1.0,
+            1.0,
             false,
             false,
             false,
@@ -1168,6 +1199,7 @@ mod tests {
             mon_h,
             Placement::Top,
             0.70,
+            1.0,
             1.0,
             false,
             false,

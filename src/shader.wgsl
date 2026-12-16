@@ -20,7 +20,7 @@ struct Uniforms {
     screen_logical_w: f32,
     screen_logical_h: f32,
     hover_visibility: f32,
-    _pad0: f32,
+    glow_scale: f32,
     uv_rect: vec4<f32>,
 };
 
@@ -143,7 +143,9 @@ fn fs_aurora(in: AuroraVsOut) -> @location(0) vec4<f32> {
     }
 
     let eff_h_scale = max(0.20, u.height_scale);
-    let max_reach_px = 140.0 * eff_h_scale * 2.15;
+    let glow_amt = clamp(u.glow_scale, 0.0, 2.0);
+    let max_y_reach = 1.65 + 1.45 * glow_amt;
+    let max_reach_px = 140.0 * eff_h_scale * max_y_reach;
     if away_px < 0.0 || away_px >= max_reach_px {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
@@ -183,36 +185,52 @@ fn fs_aurora(in: AuroraVsOut) -> @location(0) vec4<f32> {
     let crest2 = pow(max(0.0, 1.0 - abs(y - r2_h) / (crest_w * 1.25)), 2.6) * smoothstep(0.01, 0.05, base_h);
     let crest3 = pow(max(0.0, 1.0 - abs(y - r3_h) / (crest_w * 1.5)), 2.8) * smoothstep(0.01, 0.05, base_h);
 
-    // Atmospheric upward glow emerging from the bezel
-    let halo_h = max(0.012, base_h * 1.75);
-    let halo = exp(-y / halo_h) * smoothstep(0.0, 0.015, y + 0.01) * horiz_env;
+    // Outer contour of the solid ribbons — carries full swell + wave curvature
+    let contour_h = max(r1_h, max(r2_h, r3_h));
+    let glow_contour = mix(base_h * 0.82, contour_h, 0.82);
+
+    // Outer bloom begins at full strength right at the curved solid crest (y = glow_contour)
+    // and decays smoothly along the exact same curvature
+    let bloom_span = max(
+        0.012,
+        glow_contour * ((0.50 + 1.35 * glow_amt) + 0.35 * u.pillar_strength)
+    );
+    let over_y = max(0.0, y - glow_contour);
+    let over_t = clamp(over_y / bloom_span, 0.0, 1.0);
+    let bloom_curve = pow(1.0 - pow(over_t, 1.55), 2.8);
+    let inner_taper = mix(1.0, 0.86, clamp(y / max(0.014, glow_contour), 0.0, 1.0));
+    let glow_gain = pow(glow_amt, 0.80);
+    let halo = inner_taper * bloom_curve * smoothstep(0.0, 0.015, y + 0.01) * horiz_env * glow_gain;
 
     // Vertical aurora curtains / light pillars (prominent during Multi-Agent Synthesis)
     let curtain_noise = fbm(vec2<f32>(along * 26.0 + sin(t * 0.45) * 0.8, y * 1.4 - t * 0.35));
     let curtain_rays = pow(clamp((curtain_noise - 0.34) * 1.65, 0.0, 1.0), 1.8);
-    let pillar_fade = smoothstep(0.0, 0.08, y) * exp(-y * 2.5);
+    let pillar_outer = max(0.02, glow_contour + bloom_span);
+    let pillar_t = clamp(y / pillar_outer, 0.0, 1.0);
+    let pillar_fade = smoothstep(0.0, 0.08, y) * exp(-pillar_t * 1.10) * pow(1.0 - pillar_t, 2.4);
     let pillars = curtain_rays * pillar_fade * horiz_env * u.pillar_strength;
 
     // Color blend across the bar + noise shimmer
     let color_shift = clamp((along - 0.25) * 2.0 + 0.12 * sin(along * 8.0 + t * 0.6), 0.0, 1.0);
     let body_color = mix(u.color_a, u.color_b, color_shift);
+    let glow_color = mix(body_color, u.color_crest, 0.18);
     let ribbon_col = mix(body_color, u.color_crest, 0.35);
 
     // Subtle 2px bezel anchor line so the light feels seated beneath the monitor edge
     let bezel_line = exp(-raw_y * 55.0) * horiz_env * (0.45 + 0.35 * u.pulse_energy);
 
-    var rgb = body_color * (halo * 0.55 + fill1 * 0.48 + fill2 * 0.36 + fill3 * 0.28);
+    var rgb = glow_color * (halo * 0.78) + body_color * (fill1 * 0.48 + fill2 * 0.36 + fill3 * 0.28);
     rgb += ribbon_col * (pillars * 0.95);
     rgb += u.color_crest * (crest1 * 0.95 + crest2 * 0.65 + crest3 * 0.45 + bezel_line * 0.70);
 
     // Subtle glow boost during active pulses
     rgb *= (1.0 + u.pulse_energy * 0.20);
 
-    // Strict far-edge fade so alpha hits 0.0 cleanly before max_reach_px
-    let top_fade = smoothstep(2.15, 1.60, y);
+    // Far-boundary safety guard inside max_y_reach
+    let top_fade = pow(clamp((max_y_reach - y) / 0.35, 0.0, 1.0), 2.5);
 
     let raw_alpha = (
-        halo * 0.52
+        halo * 0.66
         + fill1 * 0.38
         + fill2 * 0.28
         + fill3 * 0.20
@@ -223,7 +241,11 @@ fn fs_aurora(in: AuroraVsOut) -> @location(0) vec4<f32> {
         + bezel_line * 0.65
     ) * u.alpha_scale * top_fade * u.hover_visibility;
 
-    let alpha = clamp(raw_alpha, 0.0, 0.98);
+    if raw_alpha <= 0.0004 {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    let dither = (hash21(in.pos.xy + fract(u.time) * 13.7) - 0.5) * (0.9 / 255.0) * smoothstep(0.0, 0.006, raw_alpha);
+    let alpha = clamp(raw_alpha + dither, 0.0, 0.98);
     let final_rgb = clamp(rgb * top_fade, vec3<f32>(0.0), vec3<f32>(1.0));
 
     if u.premultiplied > 0.5 {
