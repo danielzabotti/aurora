@@ -1,12 +1,27 @@
 <p align="center">
-  <img src="./assets/mascot.png" alt="Aurora northern-lights mascot" width="180" />
+  <img src="./assets/mascot.png" alt="Aurora northern-lights mascot" width="160" />
 </p>
 
-# Aurora
+<h1 align="center">Aurora</h1>
+<h3 align="center">Know what your AI coding agents are doing — without switching windows.</h3>
 
-Cross-platform, ultra-lightweight northern-lights status overlay glued to any edge of your screen, showing real-time agent harness status across **Antigravity**, **Antigravity IDE**, **Antigravity CLI**, **Claude Code**, **Gemini CLI**, and custom agents — click-through by default, with **automatic hide-on-hover** so docks, menus, and tabs underneath are never blocked.
+<p align="center">
+  <b>An ambient northern-lights glow along the edge of your screen for Claude Code, Antigravity, Gemini CLI, and custom agents.</b><br/>
+  Stop alt-tabbing to check background terminals or other desktops: see in your peripheral vision when an agent is working, running a swarm, finished, or waiting on your approval.
+</p>
 
-Built in **Pure Rust + `wgpu` (WGSL shaders) + `winit`** — compiling into a single stripped native binary (~4–6 MB) with zero WebView overhead.
+<p align="center">
+  🟦 <b>Cyan</b> Working &nbsp;·&nbsp;
+  🟪 <b>Violet</b> Multi-Agent Swarm &nbsp;·&nbsp;
+  🟧 <b>Amber</b> Needs Your Approval &nbsp;·&nbsp;
+  🟩 <b>Emerald</b> Done <i>(fades after 20s)</i>
+</p>
+
+<p align="center">
+  <sub>Click-through by default · Auto-hides on cursor hover · macOS, Linux &amp; Windows · Single native Rust + <code>wgpu</code> binary (zero WebView)</sub>
+</p>
+
+![Aurora screen-edge status overlay with telemetry HUD and Status Spectrum legend](./assets/screenshots/hero-hud-spectrum.png)
 
 ## Install with Your AI Agent
 
@@ -27,10 +42,6 @@ git clone https://github.com/danielzabotti/aurora.git ~/.gemini/config/plugins/a
 See [AGENTS.md](./AGENTS.md) (and [CLAUDE.md](./CLAUDE.md)) for the full autonomous agent runbook.
 
 ## Screenshots
-
-### Telemetry HUD & Status Spectrum Legend
-
-![Aurora Multi-Agent Synthesis overlay with Frame-1 telemetry HUD bar and Status Spectrum legend card](./assets/screenshots/hero-hud-spectrum.png)
 
 ### Interactive Size Sliders & 4-Edge Placement
 
