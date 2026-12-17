@@ -1,7 +1,7 @@
 {
   "name": "aurora",
   "displayName": "Aurora",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Cross-platform northern-lights screen overlay displaying live AI agent status across Antigravity, Claude Code, Gemini CLI, and custom workflows.",
   "logo": "assets/logo.svg",
   "author": {
