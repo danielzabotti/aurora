@@ -1,6 +1,6 @@
 [package]
 name = "aurora"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 description = "Cross-platform northern-lights bottom overlay showing live status of AI agent harnesses"
 authors = ["Daniel Zabotti <daniel@zablabs.tech>"]
