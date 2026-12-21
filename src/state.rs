@@ -47,6 +47,8 @@ pub struct AuroraEvent {
     pub is_error: bool,
     #[serde(default)]
     pub pulse: bool,
+    #[serde(default)]
+    pub decay_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +59,7 @@ pub struct SessionInfo {
     pub subagent_count: u32,
     pub label: String,
     pub is_error: bool,
+    pub decay_after: Option<Duration>,
     pub last_event_at: Instant,
 }
 
@@ -210,6 +213,22 @@ impl AuroraStore {
 
     pub fn apply_event_at(&mut self, ev: AuroraEvent, now: Instant) {
         let key = format!("{}:{}", ev.harness, ev.session_id);
+
+        // Protect fresh end-of-turn feedback Intervention against trailing unpulsed Idle events
+        // (e.g., Stop hook or conversation_summaries.db arriving right after PLANNER_RESPONSE).
+        if ev.status == SessionStatus::Idle && !ev.pulse {
+            if let Some(existing) = self.sessions.get(&key) {
+                if existing.status == SessionStatus::Intervention
+                    && !existing.is_error
+                    && existing.decay_after.is_some()
+                    && now.saturating_duration_since(existing.last_event_at)
+                        < Duration::from_secs(5)
+                {
+                    return;
+                }
+            }
+        }
+
         let should_pulse = ev.pulse || ev.status != SessionStatus::Idle;
         if ev.status != SessionStatus::Idle || ev.pulse {
             self.last_activity_at = now;
@@ -221,6 +240,14 @@ impl AuroraStore {
         if should_pulse {
             self.pulse_trigger(0.28);
         }
+
+        let decay_after = if let Some(secs) = ev.decay_secs {
+            Some(Duration::from_secs(secs))
+        } else if ev.status == SessionStatus::Intervention && ev.is_error {
+            Some(self.error_decay_after)
+        } else {
+            None
+        };
 
         self.sessions.insert(
             key,
@@ -235,6 +262,7 @@ impl AuroraStore {
                 },
                 label: ev.label,
                 is_error: ev.is_error,
+                decay_after,
                 last_event_at: now,
             },
         );
@@ -242,6 +270,27 @@ impl AuroraStore {
 
     pub fn pulse_trigger(&mut self, amount: f32) {
         self.pulse_energy = (self.pulse_energy + amount).min(0.55);
+    }
+
+    pub fn touch_running_session(&mut self, harness: &str, session_id: &str) -> bool {
+        self.touch_running_session_at(harness, session_id, Instant::now())
+    }
+
+    pub fn touch_running_session_at(
+        &mut self,
+        harness: &str,
+        session_id: &str,
+        now: Instant,
+    ) -> bool {
+        let key = format!("{harness}:{session_id}");
+        if let Some(sess) = self.sessions.get_mut(&key) {
+            if sess.status == SessionStatus::Running {
+                sess.last_event_at = now;
+                self.last_activity_at = now;
+                return true;
+            }
+        }
+        false
     }
 
     pub fn step_decay(&mut self, dt: f32, now: Instant) {
@@ -252,13 +301,15 @@ impl AuroraStore {
             if sess.status == SessionStatus::Running && age >= self.stale_running_after {
                 sess.status = SessionStatus::Idle;
                 sess.subagent_count = 0;
-            } else if sess.status == SessionStatus::Intervention
-                && sess.is_error
-                && age >= self.error_decay_after
-            {
-                sess.status = SessionStatus::Idle;
-                sess.is_error = false;
-                sess.subagent_count = 0;
+            } else if sess.status == SessionStatus::Intervention {
+                if let Some(limit) = sess.decay_after {
+                    if age >= limit {
+                        sess.status = SessionStatus::Idle;
+                        sess.is_error = false;
+                        sess.decay_after = None;
+                        sess.subagent_count = 0;
+                    }
+                }
             }
         }
     }
@@ -494,6 +545,7 @@ mod tests {
             label: "test".to_string(),
             is_error: false,
             pulse: true,
+            decay_secs: None,
         }
     }
 
@@ -562,5 +614,146 @@ mod tests {
         let snap2 = store.snapshot(t0);
         assert_eq!(snap2.width_pct, 70);
         assert_eq!(snap2.height_pct, 100);
+    }
+
+    #[test]
+    fn blocking_intervention_persists_until_explicit_clear() {
+        let mut store = AuroraStore::new(false, false, 20);
+        let t0 = Instant::now();
+
+        store.apply_event_at(
+            AuroraEvent {
+                harness: "antigravity".to_string(),
+                session_id: "s1".to_string(),
+                status: SessionStatus::Intervention,
+                subagent_count: 0,
+                label: "COMMAND APPROVAL".to_string(),
+                is_error: false,
+                pulse: true,
+                decay_secs: None,
+            },
+            t0,
+        );
+
+        store.step_decay(1.0, t0 + Duration::from_secs(45));
+        assert_eq!(
+            store.resolve_visual(t0 + Duration::from_secs(45)).state,
+            VisualState::Intervention
+        );
+
+        store.step_decay(1.0, t0 + Duration::from_secs(180));
+        assert_eq!(
+            store.resolve_visual(t0 + Duration::from_secs(180)).state,
+            VisualState::Intervention
+        );
+
+        store.apply_event_at(
+            ev("antigravity", "s1", SessionStatus::Running, 0),
+            t0 + Duration::from_secs(181),
+        );
+        assert_eq!(
+            store.resolve_visual(t0 + Duration::from_secs(181)).state,
+            VisualState::Active
+        );
+    }
+
+    #[test]
+    fn feedback_intervention_survives_trailing_idle_and_decays_after_timeout() {
+        let mut store = AuroraStore::new(false, false, 20);
+        let t0 = Instant::now();
+
+        store.apply_event_at(
+            AuroraEvent {
+                harness: "antigravity".to_string(),
+                session_id: "s1".to_string(),
+                status: SessionStatus::Intervention,
+                subagent_count: 0,
+                label: "AWAITING FEEDBACK".to_string(),
+                is_error: false,
+                pulse: true,
+                decay_secs: Some(300),
+            },
+            t0,
+        );
+
+        // Trailing unpulsed Idle within 5s must NOT overwrite feedback Intervention.
+        store.apply_event_at(
+            AuroraEvent {
+                harness: "antigravity".to_string(),
+                session_id: "s1".to_string(),
+                status: SessionStatus::Idle,
+                subagent_count: 0,
+                label: "READY".to_string(),
+                is_error: false,
+                pulse: false,
+                decay_secs: None,
+            },
+            t0 + Duration::from_secs(2),
+        );
+        assert_eq!(
+            store.resolve_visual(t0 + Duration::from_secs(2)).state,
+            VisualState::Intervention
+        );
+
+        // Still Intervention before 300s
+        store.step_decay(1.0, t0 + Duration::from_secs(120));
+        assert_eq!(
+            store.resolve_visual(t0 + Duration::from_secs(120)).state,
+            VisualState::Intervention
+        );
+
+        // Decays to Idle after 300s
+        store.step_decay(1.0, t0 + Duration::from_secs(300));
+        assert_eq!(
+            store.resolve_visual(t0 + Duration::from_secs(300)).state,
+            VisualState::Idle
+        );
+
+        // Also clears immediately on Running
+        store.apply_event_at(
+            AuroraEvent {
+                harness: "antigravity".to_string(),
+                session_id: "s1".to_string(),
+                status: SessionStatus::Intervention,
+                subagent_count: 0,
+                label: "AWAITING FEEDBACK".to_string(),
+                is_error: false,
+                pulse: true,
+                decay_secs: Some(300),
+            },
+            t0 + Duration::from_secs(310),
+        );
+        store.apply_event_at(
+            ev("antigravity", "s1", SessionStatus::Running, 0),
+            t0 + Duration::from_secs(311),
+        );
+        assert_eq!(
+            store.resolve_visual(t0 + Duration::from_secs(311)).state,
+            VisualState::Active
+        );
+    }
+
+    #[test]
+    fn running_session_heartbeat_prevents_stale_expiry() {
+        let mut store = AuroraStore::new(false, false, 20);
+        let t0 = Instant::now();
+        store.apply_event_at(ev("antigravity", "bg1", SessionStatus::Running, 0), t0);
+
+        for step in (30..=600).step_by(30) {
+            let now = t0 + Duration::from_secs(step);
+            store.step_decay(1.0, now);
+            assert!(store.touch_running_session_at("antigravity", "bg1", now));
+            assert_eq!(store.resolve_visual(now).state, VisualState::Active);
+        }
+
+        // Still active before 180s after last heartbeat
+        let almost = t0 + Duration::from_secs(600 + 179);
+        store.step_decay(1.0, almost);
+        assert_eq!(store.resolve_visual(almost).state, VisualState::Active);
+
+        // Expires once heartbeats stop for 180s
+        let expired = t0 + Duration::from_secs(600 + 180);
+        store.step_decay(1.0, expired);
+        assert_eq!(store.resolve_visual(expired).state, VisualState::Idle);
     }
 }

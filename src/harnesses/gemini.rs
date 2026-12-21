@@ -42,8 +42,38 @@ pub fn process_hook_payload(raw: &str) -> Option<AuroraEvent> {
             label: "CONNECTED".to_string(),
             is_error: false,
             pulse: true,
+            decay_secs: None,
         }),
-        "BeforeAgent" | "BeforeModel" | "BeforeTool" | "AfterTool" => Some(AuroraEvent {
+        "BeforeTool" => {
+            if matches!(tool.as_str(), "ask_user" | "ask_question" | "confirm") {
+                Some(AuroraEvent {
+                    harness: "gemini".to_string(),
+                    session_id,
+                    status: SessionStatus::Intervention,
+                    subagent_count: 0,
+                    label: "AWAITING INPUT".to_string(),
+                    is_error: false,
+                    pulse: true,
+                    decay_secs: None,
+                })
+            } else {
+                Some(AuroraEvent {
+                    harness: "gemini".to_string(),
+                    session_id,
+                    status: SessionStatus::Running,
+                    subagent_count: 0,
+                    label: if tool.is_empty() {
+                        "THINKING".to_string()
+                    } else {
+                        tool.to_uppercase()
+                    },
+                    is_error: false,
+                    pulse: true,
+                    decay_secs: None,
+                })
+            }
+        }
+        "BeforeAgent" | "BeforeModel" | "AfterTool" => Some(AuroraEvent {
             harness: "gemini".to_string(),
             session_id,
             status: SessionStatus::Running,
@@ -55,16 +85,26 @@ pub fn process_hook_payload(raw: &str) -> Option<AuroraEvent> {
             },
             is_error: false,
             pulse: true,
+            decay_secs: None,
         }),
-        "Notification" => Some(AuroraEvent {
-            harness: "gemini".to_string(),
-            session_id,
-            status: SessionStatus::Intervention,
-            subagent_count: 0,
-            label: "ATTENTION".to_string(),
-            is_error: false,
-            pulse: true,
-        }),
+        "Notification" => {
+            let ntype = v.get("notification_type").and_then(|x| x.as_str());
+            let label = if ntype == Some("ToolPermission") {
+                "PERMISSION".to_string()
+            } else {
+                "ATTENTION".to_string()
+            };
+            Some(AuroraEvent {
+                harness: "gemini".to_string(),
+                session_id,
+                status: SessionStatus::Intervention,
+                subagent_count: 0,
+                label,
+                is_error: false,
+                pulse: true,
+                decay_secs: None,
+            })
+        }
         "AfterAgent" | "SessionEnd" => Some(AuroraEvent {
             harness: "gemini".to_string(),
             session_id,
@@ -73,6 +113,7 @@ pub fn process_hook_payload(raw: &str) -> Option<AuroraEvent> {
             label: "READY".to_string(),
             is_error: false,
             pulse: false,
+            decay_secs: None,
         }),
         _ => None,
     }
@@ -237,6 +278,21 @@ mod tests {
         let notif = process_hook_payload(r#"{"hook_event_name":"Notification","session_id":"g1"}"#)
             .unwrap();
         assert_eq!(notif.status, SessionStatus::Intervention);
+        assert_eq!(notif.label, "ATTENTION");
+
+        let perm = process_hook_payload(
+            r#"{"hook_event_name":"Notification","session_id":"g1","notification_type":"ToolPermission"}"#,
+        )
+        .unwrap();
+        assert_eq!(perm.status, SessionStatus::Intervention);
+        assert_eq!(perm.label, "PERMISSION");
+
+        let ask = process_hook_payload(
+            r#"{"hook_event_name":"BeforeTool","session_id":"g1","tool_name":"ask_user"}"#,
+        )
+        .unwrap();
+        assert_eq!(ask.status, SessionStatus::Intervention);
+        assert_eq!(ask.label, "AWAITING INPUT");
 
         let end =
             process_hook_payload(r#"{"hook_event_name":"AfterAgent","session_id":"g1"}"#).unwrap();

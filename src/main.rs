@@ -6,6 +6,7 @@ mod overlay;
 mod platform;
 mod renderer;
 mod service;
+mod sqlite_ro;
 mod state;
 mod tray;
 mod ui;
@@ -232,6 +233,7 @@ fn run_emit_cmd(args: &[String]) -> i32 {
         label,
         is_error,
         pulse: true,
+        decay_secs: None,
     };
 
     if let Err(e) = send_udp_event(&ev) {

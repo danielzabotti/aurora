@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 pub fn start_watcher(
     store: Arc<Mutex<AuroraStore>>,
@@ -27,6 +27,17 @@ pub fn start_watcher(
             }
 
             let mut offsets: HashMap<PathBuf, u64> = HashMap::new();
+
+            // Startup scan for recently modified Claude transcripts (last 30 minutes)
+            let cutoff = SystemTime::now()
+                .checked_sub(Duration::from_secs(30 * 60))
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            let mut recent_jsonl = Vec::new();
+            collect_recent_jsonl(&projects, cutoff, &mut recent_jsonl);
+            for path in recent_jsonl {
+                tail_claude_jsonl(&path, &mut offsets, &store, &wakeup, true);
+            }
+
             let (tx, rx) = std::sync::mpsc::channel();
             let mut watcher: RecommendedWatcher = match notify::recommended_watcher(move |res| {
                 let _ = tx.send(res);
@@ -44,7 +55,7 @@ pub fn start_watcher(
                         if matches!(event.kind, EventKind::Modify(_) | EventKind::Create(_)) {
                             for path in event.paths {
                                 if path.extension().and_then(|s| s.to_str()) == Some("jsonl") {
-                                    tail_claude_jsonl(&path, &mut offsets, &store, &wakeup);
+                                    tail_claude_jsonl(&path, &mut offsets, &store, &wakeup, false);
                                 }
                             }
                         }
@@ -58,11 +69,30 @@ pub fn start_watcher(
         .ok();
 }
 
+fn collect_recent_jsonl(dir: &Path, cutoff: SystemTime, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_recent_jsonl(&path, cutoff, out);
+        } else if path.extension().and_then(|s| s.to_str()) == Some("jsonl") {
+            if let Ok(meta) = fs::metadata(&path) {
+                if meta.modified().unwrap_or(SystemTime::UNIX_EPOCH) >= cutoff {
+                    out.push(path);
+                }
+            }
+        }
+    }
+}
+
 fn tail_claude_jsonl(
     path: &Path,
     offsets: &mut HashMap<PathBuf, u64>,
     store: &Arc<Mutex<AuroraStore>>,
     wakeup: &Arc<dyn Fn() + Send + Sync>,
+    tail_only_on_init: bool,
 ) {
     let Ok(mut file) = File::open(path) else {
         return;
@@ -71,7 +101,13 @@ fn tail_claude_jsonl(
         return;
     };
     let prev = offsets.get(path).copied().unwrap_or(0);
-    let start = if len < prev { 0 } else { prev };
+    let start = if tail_only_on_init && prev == 0 && len > 32768 {
+        len.saturating_sub(32768)
+    } else if len < prev {
+        0
+    } else {
+        prev
+    };
     if file.seek(SeekFrom::Start(start)).is_err() {
         return;
     }
@@ -85,6 +121,12 @@ fn tail_claude_jsonl(
     let mut reader = BufReader::new(file);
     let mut line = String::new();
     let mut latest = None;
+
+    if tail_only_on_init && start > 0 {
+        let _ = reader.read_line(&mut line);
+        line.clear();
+    }
+
     while let Ok(n) = reader.read_line(&mut line) {
         if n == 0 {
             break;
@@ -101,36 +143,63 @@ fn tail_claude_jsonl(
                         label: "ACTIVE".to_string(),
                         is_error: false,
                         pulse: true,
+                        decay_secs: None,
                     });
                 }
                 "assistant" => {
-                    let has_tool_use = v
+                    let mut has_tool_use = false;
+                    let mut input_tool: Option<&str> = None;
+                    if let Some(arr) = v
                         .get("message")
                         .and_then(|m| m.get("content"))
                         .and_then(|c| c.as_array())
-                        .map(|arr| {
-                            arr.iter().any(|item| {
-                                item.get("type").and_then(|t| t.as_str()) == Some("tool_use")
-                            })
+                    {
+                        for item in arr {
+                            if item.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
+                                has_tool_use = true;
+                                let name = item.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                                if matches!(name, "AskUserQuestion" | "ExitPlanMode") {
+                                    input_tool = Some(name);
+                                }
+                            }
+                        }
+                    }
+
+                    latest = if let Some(name) = input_tool {
+                        Some(AuroraEvent {
+                            harness: "claude".to_string(),
+                            session_id: session_id.clone(),
+                            status: SessionStatus::Intervention,
+                            subagent_count: 0,
+                            label: if name == "ExitPlanMode" {
+                                "PLAN REVIEW".to_string()
+                            } else {
+                                "AWAITING INPUT".to_string()
+                            },
+                            is_error: false,
+                            pulse: true,
+                            decay_secs: None,
                         })
-                        .unwrap_or(false);
-                    latest = Some(AuroraEvent {
-                        harness: "claude".to_string(),
-                        session_id: session_id.clone(),
-                        status: if has_tool_use {
-                            SessionStatus::Running
-                        } else {
-                            SessionStatus::Idle
-                        },
-                        subagent_count: 0,
-                        label: if has_tool_use {
-                            "TOOL".to_string()
-                        } else {
-                            "READY".to_string()
-                        },
-                        is_error: false,
-                        pulse: has_tool_use,
-                    });
+                    } else {
+                        Some(AuroraEvent {
+                            harness: "claude".to_string(),
+                            session_id: session_id.clone(),
+                            status: if has_tool_use {
+                                SessionStatus::Running
+                            } else {
+                                SessionStatus::Idle
+                            },
+                            subagent_count: 0,
+                            label: if has_tool_use {
+                                "TOOL".to_string()
+                            } else {
+                                "READY".to_string()
+                            },
+                            is_error: false,
+                            pulse: has_tool_use,
+                            decay_secs: None,
+                        })
+                    };
                 }
                 _ => {}
             }
@@ -140,10 +209,30 @@ fn tail_claude_jsonl(
     offsets.insert(path.to_path_buf(), len);
 
     if let Some(ev) = latest {
+        let mut applied = false;
         if let Ok(mut g) = store.lock() {
-            g.apply_event(ev);
+            // Do not let a delayed passive `assistant` tool_use entry clobber a fresh hook-set Intervention.
+            let skip = if ev.status == SessionStatus::Running && ev.label == "TOOL" {
+                let key = format!("claude:{}", ev.session_id);
+                g.sessions
+                    .get(&key)
+                    .map(|sess| {
+                        sess.status == SessionStatus::Intervention
+                            && Instant::now().saturating_duration_since(sess.last_event_at)
+                                < Duration::from_secs(5)
+                    })
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+            if !skip {
+                g.apply_event(ev);
+                applied = true;
+            }
         }
-        wakeup();
+        if applied {
+            wakeup();
+        }
     }
 }
 
@@ -184,8 +273,56 @@ pub fn process_hook_payload(raw: &str) -> Option<AuroraEvent> {
             label: "CONNECTED".to_string(),
             is_error: false,
             pulse: true,
+            decay_secs: None,
         }),
-        "UserPromptSubmit" | "PreToolUse" | "PostToolUse" => Some(AuroraEvent {
+        "PreToolUse" => {
+            if matches!(tool.as_str(), "AskUserQuestion" | "ExitPlanMode") {
+                Some(AuroraEvent {
+                    harness: "claude".to_string(),
+                    session_id,
+                    status: SessionStatus::Intervention,
+                    subagent_count: 0,
+                    label: if tool == "ExitPlanMode" {
+                        "PLAN REVIEW".to_string()
+                    } else {
+                        "AWAITING INPUT".to_string()
+                    },
+                    is_error: false,
+                    pulse: true,
+                    decay_secs: None,
+                })
+            } else {
+                Some(AuroraEvent {
+                    harness: "claude".to_string(),
+                    session_id,
+                    status: SessionStatus::Running,
+                    subagent_count: 0,
+                    label: if tool.is_empty() {
+                        "ACTIVE".to_string()
+                    } else {
+                        tool.to_uppercase()
+                    },
+                    is_error: false,
+                    pulse: true,
+                    decay_secs: None,
+                })
+            }
+        }
+        "PermissionRequest" => Some(AuroraEvent {
+            harness: "claude".to_string(),
+            session_id,
+            status: SessionStatus::Intervention,
+            subagent_count: 0,
+            label: if tool.is_empty() {
+                "PERMISSION".to_string()
+            } else {
+                format!("APPROVE {}", tool.to_uppercase())
+            },
+            is_error: false,
+            pulse: true,
+            decay_secs: None,
+        }),
+        "UserPromptSubmit" | "PostToolUse" => Some(AuroraEvent {
             harness: "claude".to_string(),
             session_id,
             status: SessionStatus::Running,
@@ -197,6 +334,7 @@ pub fn process_hook_payload(raw: &str) -> Option<AuroraEvent> {
             },
             is_error: false,
             pulse: true,
+            decay_secs: None,
         }),
         "SubagentStart" => Some(AuroraEvent {
             harness: "claude".to_string(),
@@ -206,6 +344,7 @@ pub fn process_hook_payload(raw: &str) -> Option<AuroraEvent> {
             label: "SUBAGENT".to_string(),
             is_error: false,
             pulse: true,
+            decay_secs: None,
         }),
         "SubagentStop" => Some(AuroraEvent {
             harness: "claude".to_string(),
@@ -215,6 +354,7 @@ pub fn process_hook_payload(raw: &str) -> Option<AuroraEvent> {
             label: "SYNTHESIS".to_string(),
             is_error: false,
             pulse: true,
+            decay_secs: None,
         }),
         "Notification" => {
             let ntype = v
@@ -237,6 +377,7 @@ pub fn process_hook_payload(raw: &str) -> Option<AuroraEvent> {
                 label: "PERMISSION".to_string(),
                 is_error: false,
                 pulse: true,
+                decay_secs: None,
             })
         }
         "Stop" => Some(AuroraEvent {
@@ -247,6 +388,7 @@ pub fn process_hook_payload(raw: &str) -> Option<AuroraEvent> {
             label: "READY".to_string(),
             is_error: false,
             pulse: false,
+            decay_secs: None,
         }),
         _ => None,
     }
@@ -261,6 +403,7 @@ fn build_aurora_hooks(exe_path: &Path) -> Value {
         "SessionStart": hook_entry,
         "UserPromptSubmit": hook_entry,
         "PreToolUse": matched_entry,
+        "PermissionRequest": matched_entry,
         "PostToolUse": matched_entry,
         "Notification": hook_entry,
         "SubagentStart": hook_entry,
@@ -407,6 +550,27 @@ mod tests {
         .unwrap();
         assert_eq!(ev.status, SessionStatus::Intervention);
 
+        let perm = process_hook_payload(
+            r#"{"hook_event_name":"PermissionRequest","session_id":"s1","tool_name":"Bash"}"#,
+        )
+        .unwrap();
+        assert_eq!(perm.status, SessionStatus::Intervention);
+        assert_eq!(perm.label, "APPROVE BASH");
+
+        let ask = process_hook_payload(
+            r#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"AskUserQuestion"}"#,
+        )
+        .unwrap();
+        assert_eq!(ask.status, SessionStatus::Intervention);
+        assert_eq!(ask.label, "AWAITING INPUT");
+
+        let plan = process_hook_payload(
+            r#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"ExitPlanMode"}"#,
+        )
+        .unwrap();
+        assert_eq!(plan.status, SessionStatus::Intervention);
+        assert_eq!(plan.label, "PLAN REVIEW");
+
         let sub = process_hook_payload(r#"{"hook_event_name":"SubagentStart","session_id":"s1"}"#)
             .unwrap();
         assert_eq!(sub.subagent_count, 1);
@@ -454,6 +618,7 @@ mod tests {
             pre_after[0]["hooks"][0]["command"].as_str().unwrap(),
             "/usr/local/bin/lint-check"
         );
+        assert!(settings["hooks"].get("PermissionRequest").is_none());
         assert!(settings["hooks"].get("Stop").is_none());
         assert!(settings["hooks"].get("CustomEvent").is_some());
         assert!(!remove_hooks_from_settings(&mut settings));
